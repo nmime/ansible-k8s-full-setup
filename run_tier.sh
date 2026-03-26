@@ -1,8 +1,8 @@
 #!/bin/bash
 TIER=${1:?"Usage: $0 <minimal|medium|production>"}
 PROJECT="k8s-${TIER}"
-DOMAIN="${TIER}.k8s-test.example.com"
-EMAIL="test@k8s-test.example.com"
+DOMAIN="${TIER}.contoso.example"
+EMAIL="admin@contoso.example"
 LOGFILE="/root/run-${TIER}.log"
 
 echo "=== Starting $TIER at $(date) ===" | tee "$LOGFILE"
