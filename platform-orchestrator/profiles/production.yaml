@@ -1,15 +1,15 @@
 # ============================================
-# PRODUCTION TIER - ~€95-125/mo
+# PRODUCTION TIER - ~€101.43/mo server compute, ~€107.43/mo with lb11
 # ============================================
 # Best for: Full HA, medium-high traffic
-# Nodes: 6+ x cx43 16Gi-class nodes (3 masters, 3+ workers) + cx23 bastion
+# Nodes: 6+ x cx43 16Gi-class nodes (3 masters, 3+ workers) + cx23 bastion + lb11
 # HA: Full (control plane + workloads)
 # Storage: 4x150Gi object storage, 100Gi PostgreSQL, 150Gi metrics
 # Costs vary with current Hetzner pricing, region, traffic, and backups/snapshots.
 # ============================================
 
 tier: production
-cost_estimate: "€95-125/mo"
+cost_estimate: "€101.43/mo server compute; ~€107.43/mo with lb11"
 
 global:
   project: k8s
