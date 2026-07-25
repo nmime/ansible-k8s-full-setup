@@ -332,7 +332,7 @@ def deployment_settings() -> dict[str, Any]:
     return {
         "project": project,
         "domain": os.environ.get(
-            "CX_CAPACITY_DEPLOY_DOMAIN", "medium-optimized.contoso.example"
+            "CX_CAPACITY_DEPLOY_DOMAIN", "contoso.example"
         ),
         "dns_zone": os.environ.get("CX_CAPACITY_DNS_ZONE", "contoso.example"),
         "certificate_issuer": os.environ.get(
