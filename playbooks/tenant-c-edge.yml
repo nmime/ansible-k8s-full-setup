@@ -1,0 +1,9 @@
+---
+- name: Audit, canary, cut over, or roll back the Tenant C edge
+  hosts: tenant_c_edge
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: tenant-c-edge-proxy

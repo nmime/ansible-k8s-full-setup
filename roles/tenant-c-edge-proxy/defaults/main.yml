@@ -1,0 +1,40 @@
+---
+tenant_c_edge_mode: audit
+tenant_c_edge_confirm_cutover: false
+tenant_c_edge_install_root: /opt/tenant-c-edge
+tenant_c_edge_backup_root: /var/backups/tenant-c-edge
+tenant_c_edge_safeline_root: /data/safeline
+tenant_c_edge_compose_project: tenant-c-edge
+tenant_c_edge_image: >-
+  nginxinc/nginx-unprivileged@sha256:59ccf0943b0b8e8d9e6ea9039a39555730f544701a655c596f7df7d096c593f5
+tenant_c_edge_resolvers:
+  - 1.1.1.1
+  - 8.8.8.8
+tenant_c_edge_canary_http_port: 18080
+tenant_c_edge_canary_https_port: 18443
+tenant_c_edge_http_port: 80
+tenant_c_edge_https_port: 443
+tenant_c_edge_proxy_connect_timeout: 10s
+tenant_c_edge_proxy_read_timeout: 3600s
+tenant_c_edge_proxy_send_timeout: 3600s
+
+# Every entry must use a distinct certificate that covers hostname. Upstream
+# DNS is resolved by Nginx independently from the compatibility hostname to
+# prevent a public-DNS loop after cutover.
+tenant_c_edge_hosts: []
+
+# A production cutover is fail-closed until every compatibility hostname that
+# currently depends on the edge is represented. Override this inventory only
+# after documenting an intentional retirement.
+tenant_c_edge_required_hosts:
+  - uno.tenant-games.example
+  - api.uno.tenant-games.example
+  - backend.uno.tenant-games.example
+  - bot.uno.tenant-games.example
+  - admin.uno.tenant-games.example
+  - tenantb.tenant-games.example
+  - api.tenantb.tenant-games.example
+  - backend.tenantb.tenant-games.example
+  - bot.tenantb.tenant-games.example
+  - admin.tenantb.tenant-games.example
+  - s3.tenant-games.example
