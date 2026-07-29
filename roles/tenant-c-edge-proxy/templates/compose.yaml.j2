@@ -7,6 +7,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cpus: "{{ tenant_c_edge_container_cpus }}"
+    mem_limit: "{{ tenant_c_edge_container_memory }}"
+    pids_limit: {{ tenant_c_edge_container_pids_limit }}
     ports:
 {% if tenant_c_edge_mode == 'canary' %}
       - "127.0.0.1:{{ tenant_c_edge_canary_http_port }}:8080"
