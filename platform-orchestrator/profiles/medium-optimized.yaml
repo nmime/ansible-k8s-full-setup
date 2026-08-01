@@ -170,7 +170,9 @@ databases:
       - operator:
           name: tenant-d-owner
           databases: [tenant_d]
-          options: BYPASSRLS
+          # Used only by the one-shot migration and role-bootstrap hooks. The
+          # runtime API and worker use separate restricted login roles.
+          options: BYPASSRLS CREATEROLE
           grantPublicSchemaAccess: true
         target_namespace: agents
         secret_name: tenant-d-owner-postgresql

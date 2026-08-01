@@ -127,7 +127,7 @@ def test_medium_optimized_declares_scoped_application_database_users():
         "tenanta-pp",
         "tenant-d-owner",
     }
-    assert users["tenant-d-owner"]["operator"]["options"] == "BYPASSRLS"
+    assert users["tenant-d-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
     assert {
         item["target_namespace"] for item in users.values()
     } == {"analytics", "tenanta-production", "tenanta-preproduction", "agents"}
