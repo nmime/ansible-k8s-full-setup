@@ -176,6 +176,20 @@ databases:
           grantPublicSchemaAccess: true
         target_namespace: agents
         secret_name: tenant-d-owner-postgresql
+      - operator:
+          name: tenant-d-production-owner
+          databases: [tenant_d_production]
+          options: BYPASSRLS CREATEROLE
+          grantPublicSchemaAccess: true
+        target_namespace: tenant-d-production
+        secret_name: tenant-d-owner-postgresql
+      - operator:
+          name: tenant-d-preproduction-owner
+          databases: [tenant_d_preproduction]
+          options: BYPASSRLS CREATEROLE
+          grantPublicSchemaAccess: true
+        target_namespace: tenant-d-preproduction
+        secret_name: tenant-d-owner-postgresql
   mongodb:
     enabled: false
     service_alias: contoso-mongo

@@ -126,11 +126,22 @@ def test_medium_optimized_declares_scoped_application_database_users():
         "tenanta-prod",
         "tenanta-pp",
         "tenant-d-owner",
+        "tenant-d-production-owner",
+        "tenant-d-preproduction-owner",
     }
     assert users["tenant-d-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
+    assert users["tenant-d-production-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
+    assert users["tenant-d-preproduction-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
     assert {
         item["target_namespace"] for item in users.values()
-    } == {"analytics", "tenanta-production", "tenanta-preproduction", "agents"}
+    } == {
+        "analytics",
+        "tenanta-production",
+        "tenanta-preproduction",
+        "agents",
+        "tenant-d-production",
+        "tenant-d-preproduction",
+    }
     for item in users.values():
         assert "target_namespace" not in item["operator"]
         assert "secret_name" not in item["operator"]
