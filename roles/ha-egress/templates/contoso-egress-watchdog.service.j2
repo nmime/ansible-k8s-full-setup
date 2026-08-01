@@ -1,0 +1,10 @@
+[Unit]
+Description=contoso egress provider failover check
+After=network-online.target contoso-egress-health.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/contoso-egressctl watchdog
+User=root
+Nice=10
