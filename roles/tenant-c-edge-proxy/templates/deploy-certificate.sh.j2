@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+certificate_name="${1:?certificate name is required}"
+
+case "$certificate_name" in
+{% for certificate in tenant_c_edge_acme_certificates %}
+  "{{ certificate.name }}")
+    lineage="/etc/letsencrypt/live/{{ certificate.name }}"
+    test -s "$lineage/fullchain.pem"
+    test -s "$lineage/privkey.pem"
+{% for domain in certificate.domains %}
+    install -o root -g "{{ tenant_c_edge_tls_group_gid }}" -m 0644 \
+      "$lineage/fullchain.pem" \
+      "{{ tenant_c_edge_install_root }}/certs/{{ domain }}.crt.next"
+    install -o root -g "{{ tenant_c_edge_tls_group_gid }}" -m 0640 \
+      "$lineage/privkey.pem" \
+      "{{ tenant_c_edge_install_root }}/certs/{{ domain }}.key.next"
+    mv "{{ tenant_c_edge_install_root }}/certs/{{ domain }}.crt.next" \
+      "{{ tenant_c_edge_install_root }}/certs/{{ domain }}.crt"
+    mv "{{ tenant_c_edge_install_root }}/certs/{{ domain }}.key.next" \
+      "{{ tenant_c_edge_install_root }}/certs/{{ domain }}.key"
+{% endfor %}
+    ;;
+{% endfor %}
+  *)
+    printf 'Refusing unknown edge certificate: %s\n' "$certificate_name" >&2
+    exit 64
+    ;;
+esac
+
+docker compose \
+  --project-name "{{ tenant_c_edge_compose_project }}" \
+  --file "{{ tenant_c_edge_install_root }}/compose.yaml" \
+  exec -T proxy nginx -t
+docker compose \
+  --project-name "{{ tenant_c_edge_compose_project }}" \
+  --file "{{ tenant_c_edge_install_root }}/compose.yaml" \
+  exec -T proxy nginx -s reload
