@@ -7,13 +7,13 @@
              zip(['contoso-platform-critical'] *
                  (workload_priority_platform_namespaces | length))) |
         combine(dict(workload_priority_production_namespaces |
-                     zip(['contoso-service-production'] *
+                     zip(['contoso-production'] *
                          (workload_priority_production_namespaces | length)))) |
         combine(dict(workload_priority_environment_namespaces |
-                     zip(['contoso-service-environment'] *
+                     zip(['contoso-preproduction'] *
                          (workload_priority_environment_namespaces | length)))) |
         combine(dict(workload_priority_review_namespaces |
-                     zip(['contoso-service-review'] *
+                     zip(['contoso-preproduction'] *
                          (workload_priority_review_namespaces | length))))
       }}
 
@@ -29,8 +29,8 @@
           contoso.example/environment-tier: >-
             {{
               'platform' if item.value == 'contoso-platform-critical'
-              else 'production' if item.value == 'contoso-service-production'
-              else 'environment' if item.value == 'contoso-service-environment'
+              else 'production' if item.value == 'contoso-production'
+              else 'environment' if item.value == 'contoso-preproduction'
               else 'review'
             }}
           contoso.example/priority-class: '{{ item.value }}'
