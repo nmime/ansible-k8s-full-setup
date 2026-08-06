@@ -10,15 +10,10 @@ def test_priority_classes_keep_services_above_non_preempting_ci():
     defaults = yaml.safe_load((ROOT / "defaults/main.yml").read_text())
     classes = {item["name"]: item for item in defaults["workload_priority_classes"]}
     assert classes["contoso-platform-critical"]["value"] > classes[
-        "contoso-service-production"
+        "contoso-production"
     ]["value"]
-    assert classes["contoso-service-production"]["value"] > 0
-    for name in (
-        "contoso-ci-production",
-        "contoso-ci-environment",
-        "contoso-ci-review",
-        "contoso-ci-maintenance",
-    ):
+    assert classes["contoso-production"]["value"] > 0
+    for name in ("contoso-ci", "contoso-batch"):
         assert classes[name]["value"] < 0
         assert classes[name]["preemption_policy"] == "Never"
 
@@ -37,7 +32,7 @@ def test_late_priority_reconcile_covers_controller_kinds_and_namespace_labels():
 def test_ci_manager_override_is_not_promoted_to_platform_critical():
     defaults = yaml.safe_load((ROOT / "defaults/main.yml").read_text())
     assert defaults["workload_priority_controller_overrides"] == {
-        "gitlab-ci-general/Deployment/gitlab-runner": "contoso-ci-control"
+        "gitlab-ci-general/Deployment/gitlab-runner": "contoso-ci"
     }
     apply_task = (
         ROOT / "roles/workload-priority/tasks/apply-controller.yml"
