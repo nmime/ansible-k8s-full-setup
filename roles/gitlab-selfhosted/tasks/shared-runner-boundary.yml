@@ -15,7 +15,7 @@
         labels:
           app.kubernetes.io/part-of: gitlab
           contoso.example/environment-tier: ci
-          contoso.example/priority-class: contoso-ci-review
+          contoso.example/priority-class: contoso-ci
           pod-security.kubernetes.io/enforce: restricted
           pod-security.kubernetes.io/audit: restricted
           pod-security.kubernetes.io/warn: restricted

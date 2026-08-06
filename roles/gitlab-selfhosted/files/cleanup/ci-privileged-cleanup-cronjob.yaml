@@ -39,7 +39,7 @@ spec:
             workload.contoso.example/component: ci-cleanup
         spec:
           restartPolicy: Never
-          priorityClassName: platform-ci
+          priorityClassName: contoso-ci
           tolerations:
             - key: workload.contoso.example/ci-build
               operator: Equal
@@ -123,7 +123,7 @@ spec:
             workload.contoso.example/component: ci-cleanup
         spec:
           restartPolicy: Never
-          priorityClassName: platform-ci
+          priorityClassName: contoso-ci
           tolerations:
             - key: workload.contoso.example/ci-build
               operator: Equal
