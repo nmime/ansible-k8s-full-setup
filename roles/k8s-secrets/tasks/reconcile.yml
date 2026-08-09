@@ -1556,6 +1556,23 @@
       metadata:
         name: vault-backend
       spec:
+        # ClusterSecretStore access is explicitly scoped to workloads that use
+        # platform-managed Vault credentials. Keep edge aligned with the other
+        # tenant-c environments; ExternalSecrets cannot read Vault otherwise.
+        conditions:
+          - namespaces:
+              - agents
+              - analytics
+              - tenant-c-edge
+              - tenant-c-preproduction
+              - tenant-c-production
+              - nx-cache
+              - tenanta-preproduction
+              - tenanta-production
+              - steel-production
+              - steel-preproduction
+              - tenant-d-production
+              - tenant-d-preproduction
         provider:
           vault:
             server: "{{ 'http' if vault_tls_disabled | bool else 'https' }}://vault.{{ vault_ns }}.svc.cluster.local:8200"
