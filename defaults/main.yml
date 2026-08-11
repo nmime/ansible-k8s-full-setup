@@ -364,6 +364,7 @@ workload_priority_environment_namespaces:
   - analytics
   - tenanta-preproduction
   - tenant-c-preproduction
+  - tenant-d-edge
   - tenant-d-preproduction
   - umami
 workload_priority_review_namespaces: []
