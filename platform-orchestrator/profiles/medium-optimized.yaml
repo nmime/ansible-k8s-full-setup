@@ -249,6 +249,13 @@ databases:
           grantPublicSchemaAccess: true
         target_namespace: tenant-d-preproduction
         secret_name: tenant-d-owner-postgresql
+      - operator:
+          name: tenant-d-edge-owner
+          databases: [tenant_d_edge]
+          options: BYPASSRLS CREATEROLE
+          grantPublicSchemaAccess: true
+        target_namespace: tenant-d-edge
+        secret_name: tenant-d-owner-postgresql
   mongodb:
     enabled: false
     service_alias: contoso-mongo
