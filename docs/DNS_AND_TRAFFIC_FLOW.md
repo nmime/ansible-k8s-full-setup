@@ -367,7 +367,7 @@ _acme-challenge.example.com. TXT "<random>"  ; Deleted after cert issued
 
 cdn.example.com.  A  GeoIP:
   EU users        → 203.0.113.21    (edge-eu)
-  NA/SA users     → 203.0.113.23   (edge-us)
+  NA/SA users     → 192.0.2.20   (edge-us)
   AS/OC users     → 203.0.113.22   (edge-apac)
   Default         → 203.0.113.21    (edge-eu)
 

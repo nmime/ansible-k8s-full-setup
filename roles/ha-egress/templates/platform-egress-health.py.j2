@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private health and Prometheus endpoint for an contoso egress gateway."""
+"""Private health and Prometheus endpoint for an platform egress gateway."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -66,12 +66,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/metrics":
             is_active = active() if is_ready else False
             payload = (
-                "# HELP contoso_egress_ready Gateway forwarding and static SNAT are configured.\n"
-                "# TYPE contoso_egress_ready gauge\n"
-                'contoso_egress_ready{gateway="' + PRIVATE_IP + '"} ' + str(int(is_ready)) + '\n'
-                "# HELP contoso_egress_active Gateway can originate traffic from the Floating IPv4.\n"
-                "# TYPE contoso_egress_active gauge\n"
-                'contoso_egress_active{gateway="' + PRIVATE_IP + '"} ' + str(int(is_active)) + '\n'
+                "# HELP platform_egress_ready Gateway forwarding and static SNAT are configured.\n"
+                "# TYPE platform_egress_ready gauge\n"
+                'platform_egress_ready{gateway="' + PRIVATE_IP + '"} ' + str(int(is_ready)) + '\n'
+                "# HELP platform_egress_active Gateway can originate traffic from the Floating IPv4.\n"
+                "# TYPE platform_egress_active gauge\n"
+                'platform_egress_active{gateway="' + PRIVATE_IP + '"} ' + str(int(is_active)) + '\n'
             ).encode()
             self.send_response(200)
             content_type = "text/plain; version=0.0.4"

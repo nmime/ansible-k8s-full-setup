@@ -1,12 +1,12 @@
 [Unit]
-Description=contoso egress gateway private health endpoint
-After=network-online.target contoso-egress-nat.service
+Description=platform egress gateway private health endpoint
+After=network-online.target platform-egress-nat.service
 Wants=network-online.target
-Requires=contoso-egress-nat.service
+Requires=platform-egress-nat.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/contoso-egress-health
+ExecStart=/usr/local/sbin/platform-egress-health
 Restart=always
 RestartSec=2
 DynamicUser=yes

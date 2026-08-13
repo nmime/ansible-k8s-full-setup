@@ -5,18 +5,18 @@ GitLab ref metadata, not from a hard-coded branch such as `preproduction`:
 
 | GitLab context | CI class | Kubernetes PriorityClass |
 |---|---|---|
-| protected schedule | maintenance | `contoso-ci-maintenance` |
-| default protected branch or protected tag | production | `contoso-ci-production` |
-| any other protected branch | environment | `contoso-ci-environment` |
-| merge request or unprotected branch | review | `contoso-ci-review` |
+| protected schedule | maintenance | `platform-ci-maintenance` |
+| default protected branch or protected tag | production | `platform-ci-production` |
+| any other protected branch | environment | `platform-ci-environment` |
+| merge request or unprotected branch | review | `platform-ci-review` |
 
 All CI PriorityClasses are negative and use `preemptionPolicy: Never`.
 Platform and application classes are positive, so services reclaim worker
 capacity ahead of CI without binding jobs to named nodes.
 
 Include `templates/gitlab-ci-environment-classification.yml` and extend
-`.contoso-ci-auto` for test/build jobs. Deployment jobs extend
-`.contoso-deploy-production` or `.contoso-deploy-environment` and must declare a
+`.platform-ci-auto` for test/build jobs. Deployment jobs extend
+`.platform-deploy-production` or `.platform-deploy-environment` and must declare a
 GitLab environment using `deployment_tier`. The production guard fails closed
 unless both the ref and canonical environment tier are production-safe.
 

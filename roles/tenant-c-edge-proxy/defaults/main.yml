@@ -61,24 +61,24 @@ tenant_c_edge_hosts: []
 # currently depends on the edge is represented. Override this inventory only
 # after documenting an intentional retirement.
 tenant_c_edge_required_hosts:
-  - uno.tenant-games.example
-  - api.uno.tenant-games.example
-  - backend.uno.tenant-games.example
-  - bot.uno.tenant-games.example
-  - admin.uno.tenant-games.example
-  - uno.pp.tenant-games.example
-  - api.uno.pp.tenant-games.example
-  - backend.uno.pp.tenant-games.example
-  - bot.uno.pp.tenant-games.example
-  - admin.uno.pp.tenant-games.example
-  - tenantb.tenant-games.example
-  - api.tenantb.tenant-games.example
-  - backend.tenantb.tenant-games.example
-  - bot.tenantb.tenant-games.example
-  - admin.tenantb.tenant-games.example
-  - tenantb.pp.tenant-games.example
-  - api.tenantb.pp.tenant-games.example
-  - backend.tenantb.pp.tenant-games.example
-  - bot.tenantb.pp.tenant-games.example
-  - admin.tenantb.pp.tenant-games.example
-  - s3.tenant-games.example
+  - uno.games.example.com
+  - api.uno.games.example.com
+  - backend.uno.games.example.com
+  - bot.uno.games.example.com
+  - admin.uno.games.example.com
+  - uno.pp.games.example.com
+  - api.uno.pp.games.example.com
+  - backend.uno.pp.games.example.com
+  - bot.uno.pp.games.example.com
+  - admin.uno.pp.games.example.com
+  - tenantb.games.example.com
+  - api.tenantb.games.example.com
+  - backend.tenantb.games.example.com
+  - bot.tenantb.games.example.com
+  - admin.tenantb.games.example.com
+  - tenantb.pp.games.example.com
+  - api.tenantb.pp.games.example.com
+  - backend.tenantb.pp.games.example.com
+  - bot.tenantb.pp.games.example.com
+  - admin.tenantb.pp.games.example.com
+  - s3.games.example.com
