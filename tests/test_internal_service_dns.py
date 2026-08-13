@@ -108,7 +108,7 @@ def test_postgresql_extra_users_publish_tls_connection_secrets():
     assert "argocd.argoproj.io/compare-options: IgnoreExtraneous" in databases
 
 
-def test_medium_optimized_declares_scoped_application_database_users():
+def test_medium_optimized_declares_scoped_base_database_users():
     profile = yaml.safe_load(
         (ROOT / "platform-orchestrator/profiles/medium-optimized.yaml").read_text()
     )
@@ -121,27 +121,10 @@ def test_medium_optimized_declares_scoped_application_database_users():
         item["operator"]["name"]: item
         for item in postgresql["extra_users"]
     }
-    assert set(users) == {
-        "metabase",
-        "tenanta-prod",
-        "tenanta-pp",
-        "tenant-d-owner",
-        "tenant-d-production-owner",
-        "tenant-d-preproduction-owner",
-    }
-    assert users["tenant-d-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
-    assert users["tenant-d-production-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
-    assert users["tenant-d-preproduction-owner"]["operator"]["options"] == "BYPASSRLS CREATEROLE"
+    assert set(users) == {"metabase"}
     assert {
         item["target_namespace"] for item in users.values()
-    } == {
-        "analytics",
-        "tenanta-production",
-        "tenanta-preproduction",
-        "agents",
-        "tenant-d-production",
-        "tenant-d-preproduction",
-    }
+    } == {"analytics"}
     for item in users.values():
         assert "target_namespace" not in item["operator"]
         assert "secret_name" not in item["operator"]

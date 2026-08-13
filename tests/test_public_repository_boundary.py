@@ -9,6 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 FORBIDDEN_LITERALS = (
     "contoso",
+    "tenanta",
+    "tenantb",
+    "tenant-c",
+    "tenant_c",
+    "tenant-d",
+    "tenant_d",
     "tenant-games.example",
     "git.contoso.example",
     "vault.contoso.example",

@@ -69,11 +69,7 @@ postal_smtp_client_names: >-
       'argocd',
       'gitlab',
       'grafana',
-      'metabase',
-      'fun-uno-preproduction',
-      'fun-tenantb-preproduction',
-      'fun-uno-production',
-      'fun-tenantb-production'
+      'metabase'
     ])
   }}
 postal_smtp_client_namespaces: >-
@@ -84,9 +80,7 @@ postal_smtp_client_namespaces: >-
       'gitlab',
       'monitoring',
       'umami',
-      'glitchtip',
-      'tenant-c-production',
-      'tenant-c-preproduction'
+      'glitchtip'
     ])
   }}
 postal_worker_index: "{{ postal.worker_index | default(0) | int }}"

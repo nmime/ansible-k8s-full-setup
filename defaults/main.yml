@@ -356,16 +356,9 @@ workload_priority_platform_namespaces:
   - velero
 workload_priority_production_namespaces:
   - agents
-  - tenanta-production
-  - tenant-c-production
   - production
-  - tenant-d-production
 workload_priority_environment_namespaces:
   - analytics
-  - tenanta-preproduction
-  - tenant-c-preproduction
-  - tenant-d-edge
-  - tenant-d-preproduction
   - umami
 workload_priority_review_namespaces: []
 workload_priority_controller_overrides:
