@@ -69,11 +69,7 @@ postal_smtp_client_names: >-
       'argocd',
       'gitlab',
       'grafana',
-      'metabase',
-      'fun-uno-preproduction',
-      'fun-tenantb-preproduction',
-      'fun-uno-production',
-      'fun-tenantb-production'
+      'metabase'
     ])
   }}
 postal_smtp_client_namespaces: >-
@@ -84,13 +80,11 @@ postal_smtp_client_namespaces: >-
       'gitlab',
       'monitoring',
       'umami',
-      'glitchtip',
-      'tenant-c-production',
-      'tenant-c-preproduction'
+      'glitchtip'
     ])
   }}
 postal_worker_index: "{{ postal.worker_index | default(0) | int }}"
-postal_mail_node_label: "workload.contoso.example/mail"
+postal_mail_node_label: "workload.platform.example.com/mail"
 
 postal_web_replicas: "{{ postal.web_replicas | default(1) }}"
 postal_smtp_replicas: "{{ postal.smtp_replicas | default(2 if resource_tier in ['medium', 'production'] else 1) }}"

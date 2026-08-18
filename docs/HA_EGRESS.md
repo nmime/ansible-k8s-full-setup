@@ -44,10 +44,10 @@ clients must retry.
 On either gateway:
 
 ```text
-sudo contoso-egressctl status
-sudo contoso-egressctl promote <provider-server-name>
-systemctl status contoso-egress-watchdog.timer
-journalctl -u contoso-egress-watchdog.service
+sudo platform-egressctl status
+sudo platform-egressctl promote <provider-server-name>
+systemctl status platform-egress-watchdog.timer
+journalctl -u platform-egress-watchdog.service
 ```
 
 `promote` refuses a target whose private readiness check or provider server
