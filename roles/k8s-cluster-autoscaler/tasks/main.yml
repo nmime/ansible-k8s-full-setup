@@ -1,0 +1,62 @@
+---
+# Cluster-autoscaler (Hetzner Cloud provider)
+# Deploys cluster-autoscaler wired to Hetzner Cloud.
+# Retired node group: 0:0:cx43:hel1:worker-cx43-autoscaled. The Deployment
+# replica count controls whether the controller is active.
+# (min:max:type:region:provider-label)
+
+- name: Template cloud-init for CA nodes
+  ansible.builtin.template:
+    src: cloud-init.yaml.j2
+    dest: "{{ ca_cloud_init_path | default('/tmp/ca-cloud-init.yaml') }}"
+    mode: "0600"
+  check_mode: false
+
+- name: Base64-encode cloud-init for the secret
+  ansible.builtin.slurp:
+    src: "{{ ca_cloud_init_path | default('/tmp/ca-cloud-init.yaml') }}"
+  register: _ca_cloud_init
+
+- name: Build the Hetzner cluster configuration
+  ansible.builtin.set_fact:
+    _ca_node_config:
+      cloudInit: "{{ _ca_cloud_init.content | b64decode }}"
+      labels: "{{ {ca_node_label_key: 'true'} }}"
+  no_log: true
+
+- name: Bind the Hetzner configuration to the dynamic node group name
+  ansible.builtin.set_fact:
+    _ca_cluster_config:
+      imagesForArch:
+        amd64: "{{ ca_hcloud_image }}"
+      nodeConfigs: "{{ {ca_node_group_name: _ca_node_config} }}"
+  no_log: true
+
+- name: Create cluster-autoscaler secret (hcloud token + cluster config)
+  no_log: true
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: cluster-autoscaler-hcloud
+        namespace: kube-system
+        labels:
+          app.kubernetes.io/name: cluster-autoscaler
+      type: Opaque
+      stringData:
+        token: "{{ ca_hcloud_token }}"
+        cluster-config: "{{ _ca_cluster_config | to_json | b64encode }}"
+
+- name: Deploy cluster-autoscaler manifest (SA, RBAC, Deployment)
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', 'cluster-autoscaler.yaml.j2') | from_yaml_all | list }}"
+
+- name: Remove rendered cluster-autoscaler cloud-init from the controller
+  ansible.builtin.file:
+    path: "{{ ca_cloud_init_path | default('/tmp/ca-cloud-init.yaml') }}"
+    state: absent
+  check_mode: false
+  no_log: true

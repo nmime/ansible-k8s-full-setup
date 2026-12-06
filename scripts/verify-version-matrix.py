@@ -159,9 +159,12 @@ VERSION_REGISTRY = {
         ],
     },
     "caddy_image_tag": {
-        "value": "2.11.4-alpine",
+        "value": "2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
         "files": [
-            ("defaults/main.yml", 'caddy_image_tag: "2.11.4-alpine"'),
+            (
+                "defaults/main.yml",
+                'caddy_image_tag: "2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"',
+            ),
             (
                 "roles/network-security/templates/headscale-docker-compose.yml.j2",
                 "image: caddy:{{ caddy_image_tag }}",
@@ -169,12 +172,23 @@ VERSION_REGISTRY = {
         ],
     },
     "tailscale_version": {
-        "value": "1.98.10",
+        "value": "1.106.4",
         "files": [
-            ("defaults/main.yml", 'tailscale_version: "1.98.10"'),
+            ("defaults/main.yml", 'tailscale_version: "1.106.4"'),
             (
                 "roles/network-security/tasks/main.yml",
-                "tailscale={{ tailscale_version }}",
+                "required_tailscale={{ tailscale_version | quote }}",
+            ),
+        ],
+    },
+    # Headscale must be upgraded before clients move to a newer Tailscale.
+    "headscale_version": {
+        "value": "headscale/headscale:0.29.8@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0",
+        "files": [
+            ("defaults/main.yml", 'headscale_version: "0.29.8"'),
+            (
+                "defaults/main.yml",
+                '"0.29.8": "sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0"',
             ),
         ],
     },

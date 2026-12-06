@@ -8,3 +8,5 @@ collections:
     version: "6.5.0"
   - name: hetzner.hcloud
     version: "6.10.0"
+  - name: ansible.posix
+    version: "2.2.2"

@@ -1,0 +1,25 @@
+---
+# Hetzner cluster-autoscaler node-pool contract. Secrets are resolved at runtime
+# by playbooks/deploy_cluster_autoscaler.yml and are never committed here.
+ca_node_group_name: worker-cx43-autoscaled
+ca_node_label_key: platform.example.com/autoscaled
+# Keep the controller disabled while automatic node creation is opt-in. Set this
+# to 1 only through an explicit reviewed capacity change.
+ca_deployment_replicas: 0
+# Fail-closed zero-sized contract until explicitly sized for a site.
+ca_node_group_spec: "0:0:cx43:hel1:worker-cx43-autoscaled"
+ca_hcloud_image: ubuntu-24.04
+ca_hcloud_network: ""
+ca_hcloud_firewall: ""
+ca_hcloud_ssh_key: ""
+ca_custom_registry_host: ""
+ca_apiserver_addr: "10.0.2.4:6443"
+ca_apiserver_addrs:
+  - "10.0.2.2:6443"
+  - "10.0.2.3:6443"
+ca_bootstrap_token_id: caauto
+ca_cloud_init_path: /tmp/platform-cluster-autoscaler-cloud-init.yaml
+# Match the medium-optimized profile (kubernetes.kubelet.image_gc_*).
+ca_kubelet_image_gc_high_threshold: 65
+ca_kubelet_image_gc_low_threshold: 55
+ca_kubelet_image_maximum_gc_age: 24h

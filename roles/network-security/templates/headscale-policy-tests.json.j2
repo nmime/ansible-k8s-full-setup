@@ -1,0 +1,41 @@
+{#- Access assertions run by files/headscale-policy-check.sh against live
+    identities before a policy is applied and after the router converges. -#}
+{%- set admin_router_web_ports = headscale_admin_private_tcp_ports | map('string') | select('in', ['80', '443']) | list -%}
+{%- set admin_router_web_enabled = headscale_admin_router_web_enabled | default(lb_enabled | default(false)) | bool -%}
+{%- set admin_ports = headscale_admin_private_tcp_ports | map('string') | list -%}
+{%- set control_planes = network_control_plane_ips | sort -%}
+{%- set exit_users = headscale_exit_node_users if headscale_exit_node_enabled | bool else [] -%}
+{%- set public_https = ['1.1.1.1:443', '[2606:4700:4700::1111]:443'] -%}
+{%- set router = [headscale_subnet_router_tag ~ ':22'] + ((admin_router_web_ports | map('regex_replace', '^', headscale_subnet_router_tag ~ ':') | list) if admin_router_web_enabled and (k8s_create_external_tls | default(true) | bool) else []) -%}
+{%- set cluster = [] -%}
+{%- for ip in control_planes -%}{%- for port in admin_ports -%}{%- set _ = cluster.append(ip ~ ':' ~ port) -%}{%- endfor -%}{%- endfor -%}
+{%- set dev_private_deny = [] -%}
+{%- for ip in control_planes[:1] -%}{%- for port in ['22', '443', '5432', '4222', '587'] -%}{%- set _ = dev_private_deny.append(ip ~ ':' ~ port) -%}{%- endfor -%}{%- endfor -%}
+{%- set admin_deny = [] -%}
+{%- for ip in control_planes[:1] -%}{%- for port in ['5432', '4222'] if port not in admin_ports -%}{%- set _ = admin_deny.append(ip ~ ':' ~ port) -%}{%- endfor -%}{%- endfor -%}
+{%- set admin = headscale_admin_user ~ '@' -%}
+{%- set dev = headscale_developer_user ~ '@' -%}
+{%- set admin_exit = headscale_admin_user in exit_users -%}
+{%- set dev_exit = headscale_developer_user in exit_users -%}
+{%- set tests = [
+  {'src': admin, 'proto': 'tcp',
+   'accept': router + cluster + (public_https if admin_exit else []),
+   'deny': admin_deny + ([] if admin_exit else public_https)},
+  {'src': dev, 'proto': 'tcp',
+   'accept': public_https if dev_exit else [],
+   'deny': router + cluster + dev_private_deny + ([] if dev_exit else public_https)},
+  {'src': dev, 'proto': 'udp',
+   'accept': ['1.1.1.1:53'] if dev_exit else [],
+   'deny': (control_planes[:1] | map('regex_replace', '$', ':53') | list) + ([] if dev_exit else ['1.1.1.1:53'])},
+] -%}
+{%- for user in exit_users if user not in [headscale_admin_user, headscale_developer_user] -%}
+{%- set _ = tests.append({'src': user ~ '@', 'proto': 'tcp', 'accept': public_https, 'deny': router + cluster}) -%}
+{%- endfor -%}
+{%- set cleaned = [] -%}
+{%- for test in tests -%}
+{%- set entry = {'src': test.src, 'proto': test.proto} -%}
+{%- if test.accept -%}{%- set _ = entry.update({'accept': test.accept | unique | list}) -%}{%- endif -%}
+{%- if test.deny -%}{%- set _ = entry.update({'deny': test.deny | unique | list}) -%}{%- endif -%}
+{%- if test.accept or test.deny -%}{%- set _ = cleaned.append(entry) -%}{%- endif -%}
+{%- endfor -%}
+{{ cleaned | to_nice_json(indent=2) }}

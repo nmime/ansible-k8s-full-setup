@@ -1,0 +1,163 @@
+---
+# Scheduled, age-encrypted, off-host backup of one private-access host.
+# Shared by roles/pangolin-host (service=pangolin) and the bastion
+# (service=headscale). The convention is documented in defaults/main.yml.
+
+- name: Private-access backup | Require a reviewed configuration
+  ansible.builtin.assert:
+    that:
+      - private_access_backup_service in ['pangolin', 'headscale']
+      - private_access_backup_source_script | trim | length > 0
+      - private_access_backup_age_recipient is match('^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$')
+      - private_access_backup_s3_endpoint | trim is match('^https://[^/]+/?$')
+      - (private_access_backup_s3_endpoint | trim | urlsplit('hostname')) not in private_access_backup_forbidden_hosts
+      - not (private_access_backup_s3_endpoint | trim | urlsplit('hostname')).endswith('.svc.cluster.local')
+      - private_access_backup_s3_bucket | trim | length > 0
+      - private_access_backup_heartbeat_prefix | trim is match('^https://.+')
+      - private_access_backup_local_keep | int >= 1
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      The {{ private_access_backup_service }} backup needs private_access_backup_source_script,
+      the operator's public age recipient (PRIVATE_ACCESS_BACKUP_AGE_RECIPIENT),
+      an HTTPS heartbeat prefix (PRIVATE_ACCESS_BACKUP_HEARTBEAT_PREFIX), and
+      an HTTPS S3 target outside the cluster and outside SeaweedFS
+      (PRIVATE_ACCESS_BACKUP_S3_ENDPOINT and _BUCKET, defaulting to BACKUP_DR_*).
+      The archive writer requires amd64.
+    quiet: true
+
+- name: Private-access backup | Install directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ private_access_backup_install_dir }}", mode: "0755"}
+    - {path: "{{ private_access_backup_config_dir }}", mode: "0700"}
+    - {path: "{{ private_access_backup_spool_dir }}", mode: "0700"}
+
+- name: Private-access backup | Install the archive writer and uploader
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ private_access_backup_install_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - {src: "{{ private_access_backup_source_script }}", dest: backup-host.py}
+    - {src: private_access_backup.py, dest: private_access_backup.py}
+
+- name: Private-access backup | Write the non-secret instance configuration
+  ansible.builtin.copy:
+    dest: "{{ private_access_backup_config_dir }}/{{ private_access_backup_service }}.json"
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ _config | to_nice_json }}\n"
+  vars:
+    _config:
+      service: "{{ private_access_backup_service }}"
+      host: "{{ private_access_backup_host }}"
+      recipient: "{{ private_access_backup_age_recipient }}"
+      endpoint: "{{ private_access_backup_s3_endpoint | trim }}"
+      bucket: "{{ private_access_backup_s3_bucket | trim }}"
+      region: "{{ private_access_backup_s3_region | trim }}"
+      prefix: "{{ private_access_backup_object_prefix }}"
+      forbidden_hosts: "{{ private_access_backup_forbidden_hosts }}"
+      spool_dir: "{{ private_access_backup_spool_dir }}"
+      local_keep: "{{ private_access_backup_local_keep | int }}"
+      backup_script: "{{ private_access_backup_install_dir }}/backup-host.py"
+      credentials_file: "{{ private_access_backup_config_dir }}/s3.env"
+      heartbeat_url_file: "{{ private_access_backup_config_dir }}/{{ private_access_backup_service }}.heartbeat-url"
+      heartbeat_prefix: "{{ private_access_backup_heartbeat_prefix }}"
+
+- name: Private-access backup | Install the write-only S3 credential from the controller
+  ansible.builtin.copy:
+    dest: "{{ private_access_backup_config_dir }}/s3.env"
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      AWS_ACCESS_KEY_ID={{ private_access_backup_s3_access_key }}
+      AWS_SECRET_ACCESS_KEY={{ private_access_backup_s3_secret_key }}
+  no_log: true
+  when:
+    - private_access_backup_s3_access_key | length > 0
+    - private_access_backup_s3_secret_key | length > 0
+
+- name: Private-access backup | Install the heartbeat URL from the controller
+  ansible.builtin.copy:
+    dest: "{{ private_access_backup_config_dir }}/{{ private_access_backup_service }}.heartbeat-url"
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ private_access_backup_heartbeat_url }}\n"
+  no_log: true
+  when: private_access_backup_heartbeat_url | length > 0
+
+- name: Private-access backup | Inspect the protected credential files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ private_access_backup_config_dir }}/s3.env"
+    - "{{ private_access_backup_config_dir }}/{{ private_access_backup_service }}.heartbeat-url"
+  register: _private_access_backup_secrets
+
+- name: Private-access backup | Require owner-only credential files
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg
+      - item.stat.pw_name == 'root'
+      - item.stat.mode in ['0600', '0400']
+    fail_msg: >-
+      {{ item.item }} is missing or not root-owned 0600. Create the write-only
+      S3 credential (AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, PutObject on
+      {{ private_access_backup_object_prefix }}/ only) and the HTTPS heartbeat
+      URL for {{ private_access_backup_service }}_backup.
+    quiet: true
+  loop: "{{ _private_access_backup_secrets.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode or item.stat.exists
+
+- name: Private-access backup | Install the systemd service and timer templates
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - platform-private-access-backup@.service
+    - platform-private-access-backup@.timer
+  register: _private_access_backup_units
+  notify: Reload systemd for private-access backup
+
+- name: Private-access backup | Apply unit changes before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Private-access backup | Enable the daily timer
+  ansible.builtin.systemd_service:
+    name: "platform-private-access-backup@{{ private_access_backup_service }}.timer"
+    enabled: "{{ private_access_backup_enabled | bool }}"
+    state: "{{ 'started' if private_access_backup_enabled | bool else 'stopped' }}"
+  # A first --check run has no unit files yet, so systemd cannot find the timer.
+  when: not (ansible_check_mode and _private_access_backup_units is changed)
+
+- name: Private-access backup | Take a backup now and require success
+  ansible.builtin.systemd_service:
+    name: "platform-private-access-backup@{{ private_access_backup_service }}.service"
+    state: started
+  when: private_access_backup_run_now | bool
+
+- name: Private-access backup | Read the result of the requested backup
+  ansible.builtin.command:
+    cmd: >-
+      systemctl show --property=Result --value
+      platform-private-access-backup@{{ private_access_backup_service }}.service
+  register: _private_access_backup_result
+  changed_when: false
+  failed_when: _private_access_backup_result.stdout | trim != 'success'
+  when: private_access_backup_run_now | bool and not ansible_check_mode

@@ -1,0 +1,16 @@
+---
+- name: Block unused SCTP module loading on the bastion and cluster nodes
+  ansible.builtin.command:
+    argv: >-
+      {{ ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=30',
+          '-o', 'UserKnownHostsFile=' + controller_known_hosts_file]
+         + (['-o', 'ProxyCommand=ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30'
+             + ' -o UserKnownHostsFile=' + (controller_known_hosts_file | quote)
+             + ' -W %h:%p root@' + (bastion_host | quote)]
+            if item != bastion_host else [])
+         + ['root@' + item, 'python3', '-', '--apply'] }}
+    stdin: "{{ lookup('file', role_path + '/files/disable_unused_sctp.py') }}"
+  loop: "{{ ([bastion_host] + network_node_ips) | unique | list }}"
+  register: unused_sctp_guard
+  changed_when: (unused_sctp_guard.stdout | from_json).changed | bool
+  when: network_disable_unused_sctp | default(false) | bool

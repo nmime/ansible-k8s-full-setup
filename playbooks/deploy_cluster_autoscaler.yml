@@ -1,0 +1,144 @@
+---
+- name: Deploy the Hetzner cluster autoscaler
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  environment:
+    KUBECONFIG: "{{ _cluster_autoscaler_kubeconfig }}"
+
+  vars:
+    _cluster_autoscaler_kubeconfig: >-
+      {{ lookup('env', 'K8S_AUTH_KUBECONFIG') |
+         default(lookup('env', 'KUBECONFIG'), true) }}
+    ca_hcloud_token: "{{ lookup('env', 'HCLOUD_TOKEN') }}"
+
+  pre_tasks:
+    - name: Require explicit cluster and Hetzner credentials
+      ansible.builtin.assert:
+        that:
+          - _cluster_autoscaler_kubeconfig | length > 0
+          - _cluster_autoscaler_kubeconfig is file
+          - ca_hcloud_token | length > 20
+          - ca_hcloud_network | default('') | string | length > 0
+          - ca_hcloud_firewall | default('') | string | length > 0
+          - ca_hcloud_ssh_key | default('') | string | length > 0
+        fail_msg: >-
+          Set K8S_AUTH_KUBECONFIG, export HCLOUD_TOKEN, and configure
+          ca_hcloud_network, ca_hcloud_firewall, and ca_hcloud_ssh_key before
+          deploying the cluster autoscaler.
+        quiet: true
+      no_log: true
+
+    - name: Resolve the managed Hetzner SSH public key
+      ansible.builtin.command:
+        argv:
+          - hcloud
+          - ssh-key
+          - describe
+          - "{{ ca_hcloud_ssh_key }}"
+          - -o
+          - json
+      environment:
+        HCLOUD_TOKEN: "{{ ca_hcloud_token }}"
+      register: _ca_hcloud_ssh_key_result
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Resolve the Kubernetes CA public-key hash
+      ansible.builtin.shell: |
+        set -euo pipefail
+        kubectl config view --raw --minify \
+          --output=jsonpath='{.clusters[0].cluster.certificate-authority-data}' |
+          openssl base64 -d -A |
+          openssl x509 -pubkey -noout |
+          openssl pkey -pubin -outform DER |
+          openssl dgst -sha256 -hex |
+          awk '{print "sha256:" $2}'
+      args:
+        executable: /bin/bash
+      register: _ca_cert_hash_result
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Resolve the Kubernetes cluster CA certificate PEM
+      ansible.builtin.shell: |
+        set -euo pipefail
+        kubectl config view --raw --minify \
+          --output=jsonpath='{.clusters[0].cluster.certificate-authority-data}' |
+          openssl base64 -d -A
+      args:
+        executable: /bin/bash
+      register: _ca_cert_pem_result
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Read the dedicated autoscaler bootstrap token
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: kube-system
+        name: "bootstrap-token-{{ ca_bootstrap_token_id }}"
+      register: _ca_bootstrap_secret
+      no_log: true
+
+    - name: Resolve a stable bootstrap token secret
+      ansible.builtin.set_fact:
+        _ca_bootstrap_token_secret: >-
+          {{
+            ((_ca_bootstrap_secret.resources | first).data['token-secret'] |
+             b64decode)
+            if (_ca_bootstrap_secret.resources | length == 1)
+            else lookup(
+              'password', '/dev/null length=16 chars=ascii_lowercase,digits'
+            )
+          }}
+      no_log: true
+
+    - name: Reconcile the dedicated non-expiring bootstrap token
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "bootstrap-token-{{ ca_bootstrap_token_id }}"
+            namespace: kube-system
+            labels:
+              app.kubernetes.io/name: cluster-autoscaler
+              app.kubernetes.io/managed-by: ansible
+          type: bootstrap.kubernetes.io/token
+          stringData:
+            token-id: "{{ ca_bootstrap_token_id }}"
+            token-secret: "{{ _ca_bootstrap_token_secret }}"
+            usage-bootstrap-authentication: "true"
+            usage-bootstrap-signing: "true"
+            auth-extra-groups: system:bootstrappers:kubeadm:default-node-token
+      no_log: true
+
+    - name: Resolve rendered cluster-autoscaler inputs
+      ansible.builtin.set_fact:
+        ca_bootstrap_token: >-
+          {{ ca_bootstrap_token_id }}.{{ _ca_bootstrap_token_secret }}
+        ca_ca_cert_hash: "{{ _ca_cert_hash_result.stdout | trim }}"
+        ca_ca_cert_pem: "{{ _ca_cert_pem_result.stdout | trim }}"
+        ca_ssh_pubkey: >-
+          {{ (_ca_hcloud_ssh_key_result.stdout | from_json).public_key }}
+      no_log: true
+
+    - name: Validate resolved cluster-autoscaler inputs
+      ansible.builtin.assert:
+        that:
+          - ca_bootstrap_token is match('^[a-z0-9]{6}\\.[a-z0-9]{16}$')
+          - ca_ca_cert_hash is match('^sha256:[a-f0-9]{64}$')
+          - "'BEGIN CERTIFICATE' in ca_ca_cert_pem"
+          - ca_ssh_pubkey is match('^ssh-(ed25519|rsa) ')
+        fail_msg: Refusing to deploy with invalid derived bootstrap inputs.
+        quiet: true
+      no_log: true
+
+  roles:
+    - role: k8s-cluster-autoscaler

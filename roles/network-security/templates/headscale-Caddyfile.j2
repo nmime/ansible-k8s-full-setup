@@ -1,8 +1,27 @@
 {
   admin off
+  servers :443 {
+    # HAProxy prepends PROXY v2 so Caddy sees the real client address. Caddy
+    # is published only on host loopback, so every peer is the Docker bridge.
+    # A missing header leaves the bridge address, which the API rule rejects.
+    listener_wrappers {
+      proxy_protocol {
+        timeout 5s
+        allow {{ headscale_caddy_proxy_protocol_sources | join(' ') }}
+      }
+      tls
+    }
+  }
 }
 
 {{ vpn_domain }} {
   header -Server
+  # The REST API authenticates with long-lived API keys; only Headplane's
+  # host and on-host diagnostics may reach it through the public edge.
+  @headscale_api_denied {
+    path /api /api/*
+    not remote_ip {{ headscale_api_allowed_cidrs | join(' ') }}
+  }
+  respond @headscale_api_denied 403
   reverse_proxy headscale:8080
 }

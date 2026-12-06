@@ -1,0 +1,18 @@
+---
+# Instance selector: pangolin (Pangolin pilot) or headscale (bastion).
+private_access_backup_service: ""
+# The shared convention lives in the repository defaults/main.yml
+# (private_access_backup_*). These role-local values place files on the host.
+private_access_backup_install_dir: /usr/local/lib/platform-private-access-backup
+private_access_backup_config_dir: /etc/platform-private-access-backup
+private_access_backup_spool_dir: /var/backups/platform-private-access
+private_access_backup_host: "{{ inventory_hostname_short | lower }}"
+# Path to the reviewed archive writer script supplied by the operator/site.
+private_access_backup_source_script: ""
+# Optional: write the secrets from the controller environment (never logged).
+# When empty, the files must already exist on the host with mode 0600.
+private_access_backup_s3_access_key: "{{ lookup('env', 'PRIVATE_ACCESS_BACKUP_S3_ACCESS_KEY') }}"
+private_access_backup_s3_secret_key: "{{ lookup('env', 'PRIVATE_ACCESS_BACKUP_S3_SECRET_KEY') }}"
+private_access_backup_heartbeat_url: ""
+# Run one backup now and require success (for example before an upgrade).
+private_access_backup_run_now: false

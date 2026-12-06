@@ -1,0 +1,400 @@
+#cloud-config
+ssh_authorized_keys:
+  - "{{ ca_ssh_pubkey }}"
+ssh_pwauth: false
+package_update: true
+package_upgrade: false
+
+packages:
+  - socat
+  - conntrack
+  - iptables
+  - apt-transport-https
+  - ca-certificates
+  - curl
+  - gnupg
+  - lsb-release
+  - jq
+  - nfs-common
+
+write_files:
+  - path: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+
+  - path: /etc/sysctl.d/99-kubernetes.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables  = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward                 = 1
+      net.ipv4.conf.all.rp_filter         = 0
+      fs.inotify.max_user_watches         = 1048576
+      fs.inotify.max_user_instances       = 8192
+      kernel.pid_max                      = 4194304
+      vm.max_map_count                    = 262144
+      vm.overcommit_memory                = 1
+      kernel.panic                       = 10
+      kernel.panic_on_oops               = 1
+
+  - path: /etc/sysctl.d/99-zzz-override_cilium.conf
+    content: |
+      net.core.bpf_jit_enable = 1
+      kernel.unprivileged_bpf_disabled = 2
+      net.core.somaxconn = 4096
+      net.ipv4.ip_local_port_range = 32768 60999
+
+  - path: /etc/systemd/resolved.conf.d/10-public-dns.conf
+    content: |
+      [Resolve]
+      DNS=185.12.64.1 185.12.64.2
+      FallbackDNS=1.1.1.1 8.8.8.8
+
+  # Kubelet must not consume systemd-resolved's uplink file directly. Hetzner
+  # DHCP advertises the same two resolvers configured above, producing four
+  # nameserver entries and continuous DNSConfigForming warnings in every pod.
+  - path: /etc/kubernetes/resolv.conf
+    permissions: '0644'
+    content: |
+      nameserver 185.12.64.1
+      nameserver 185.12.64.2
+
+  - path: /etc/crictl.yaml
+    content: |
+      runtime-endpoint: unix:///var/run/containerd/containerd.sock
+      image-endpoint: unix:///var/run/containerd/containerd.sock
+      timeout: 10
+      debug: false
+
+  - path: /etc/containerd/config.toml
+    content: |
+      version = 3
+      root = "/var/lib/containerd"
+      state = "/run/containerd"
+      oom_score = 0
+
+      [grpc]
+        max_recv_message_size = 16777216
+        max_send_message_size = 16777216
+
+      [debug]
+        address = ""
+        level = "info"
+        format = ""
+        uid = 0
+        gid = 0
+
+      [metrics]
+        address = ""
+        grpc_histogram = false
+
+      [plugins]
+        [plugins."io.containerd.cri.v1.runtime"]
+          max_container_log_line_size = 16384
+          enable_unprivileged_ports = false
+          enable_unprivileged_icmp = false
+          enable_selinux = false
+          disable_apparmor = false
+          tolerate_missing_hugetlb_controller = true
+          disable_hugetlb_controller = true
+         [plugins."io.containerd.cri.v1.runtime".containerd]
+           default_runtime_name = "runc"
+           [plugins."io.containerd.cri.v1.runtime".containerd.runtimes]
+             [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
+               runtime_type = "io.containerd.runc.v2"
+               base_runtime_spec = "/etc/containerd/cri-base.json"
+               [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc.options]
+                 Root = ""
+                 SystemdCgroup = true
+                 BinaryName = "/usr/local/bin/runc"
+        [plugins."io.containerd.cri.v1.images"]
+          snapshotter = "overlayfs"
+          image_pull_progress_timeout = "5m"
+        [plugins."io.containerd.cri.v1.images".pinned_images]
+          sandbox = "registry.k8s.io/pause:3.10.1"
+        [plugins."io.containerd.cri.v1.images".registry]
+          config_path = "/etc/containerd/certs.d"
+        [plugins."io.containerd.nri.v1.nri"]
+          disable = false
+
+  - path: /etc/containerd/cri-base.json
+    content: |
+      {"ociVersion":"1.3.0","process":{"user":{"uid":0,"gid":0},"cwd":"/","capabilities":{"bounding":["CAP_CHOWN","CAP_DAC_OVERRIDE","CAP_FSETID","CAP_FOWNER","CAP_MKNOD","CAP_NET_RAW","CAP_SETGID","CAP_SETUID","CAP_SETFCAP","CAP_SETPCAP","CAP_NET_BIND_SERVICE","CAP_SYS_CHROOT","CAP_KILL","CAP_AUDIT_WRITE"],"effective":["CAP_CHOWN","CAP_DAC_OVERRIDE","CAP_FSETID","CAP_FOWNER","CAP_MKNOD","CAP_NET_RAW","CAP_SETGID","CAP_SETUID","CAP_SETFCAP","CAP_SETPCAP","CAP_NET_BIND_SERVICE","CAP_SYS_CHROOT","CAP_KILL","CAP_AUDIT_WRITE"],"permitted":["CAP_CHOWN","CAP_DAC_OVERRIDE","CAP_FSETID","CAP_FOWNER","CAP_MKNOD","CAP_NET_RAW","CAP_SETGID","CAP_SETUID","CAP_SETFCAP","CAP_SETPCAP","CAP_NET_BIND_SERVICE","CAP_SYS_CHROOT","CAP_KILL","CAP_AUDIT_WRITE"]},"rlimits":[{"type":"RLIMIT_NOFILE","hard":65535,"soft":65535}],"noNewPrivileges":true},"root":{"path":"rootfs"},"mounts":[{"destination":"/proc","type":"proc","source":"proc","options":["nosuid","noexec","nodev"]},{"destination":"/dev","type":"tmpfs","source":"tmpfs","options":["nosuid","strictatime","mode=755","size=65536k"]},{"destination":"/dev/pts","type":"devpts","source":"devpts","options":["nosuid","noexec","newinstance","ptmxmode=0666","mode=0620","gid=5"]},{"destination":"/dev/shm","type":"tmpfs","source":"shm","options":["nosuid","noexec","nodev","mode=1777","size=65536k"]},{"destination":"/dev/mqueue","type":"mqueue","source":"mqueue","options":["nosuid","noexec","nodev"]},{"destination":"/sys","type":"sysfs","source":"sysfs","options":["nosuid","noexec","nodev","ro"]},{"destination":"/run","type":"tmpfs","source":"tmpfs","options":["nosuid","strictatime","mode=755","size=65536k"]}],"linux":{"resources":{"devices":[{"allow":false,"access":"rwm"}]},"cgroupsPath":"/default","namespaces":[{"type":"pid"},{"type":"ipc"},{"type":"uts"},{"type":"mount"},{"type":"network"}],"maskedPaths":["/proc/acpi","/proc/asound","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/sys/firmware","/sys/devices/virtual/powercap","/proc/scsi"],"readonlyPaths":["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]}}
+
+  - path: /etc/containerd/certs.d/docker.io/hosts.toml
+    content: |
+      server = "https://docker.io"
+      [host."https://registry-1.docker.io"]
+        capabilities = ["pull","resolve"]
+        skip_verify = false
+        override_path = false
+
+{% if ca_custom_registry_host | default('') | length > 0 %}
+  - path: /etc/containerd/certs.d/{{ ca_custom_registry_host }}/hosts.toml
+    content: |
+      server = "https://{{ ca_custom_registry_host }}"
+      [host."https://{{ ca_custom_registry_host }}"]
+        capabilities = ["pull","resolve","push"]
+        skip_verify = false
+        override_path = false
+{% endif %}
+
+  - path: /etc/kubernetes/ssl/ca.crt
+    content: |
+      {{ ca_ca_cert_pem | indent(6) }}
+
+  - path: /etc/kubernetes/kubelet-config.yaml
+    content: |
+      apiVersion: kubelet.config.k8s.io/v1beta1
+      kind: KubeletConfiguration
+      nodeStatusUpdateFrequency: "10s"
+      failSwapOn: True
+      authentication:
+        anonymous:
+          enabled: false
+        webhook:
+          enabled: True
+        x509:
+          clientCAFile: /etc/kubernetes/ssl/ca.crt
+      authorization:
+        mode: Webhook
+      failCgroupV1: True
+      staticPodPath: /etc/kubernetes/manifests
+      cgroupDriver: systemd
+      containerLogMaxFiles: 5
+      containerLogMaxSize: 10Mi
+      containerRuntimeEndpoint: unix:///var/run/containerd/containerd.sock
+      imageGCHighThresholdPercent: {{ ca_kubelet_image_gc_high_threshold }}
+      imageGCLowThresholdPercent: {{ ca_kubelet_image_gc_low_threshold }}
+      imageMaximumGCAge: {{ ca_kubelet_image_maximum_gc_age }}
+      maxPods: 110
+      podPidsLimit: -1
+      readOnlyPort: 0
+      healthzPort: 10248
+      healthzBindAddress: "127.0.0.1"
+      kubeletCgroups: /system.slice/kubelet.service
+      clusterDomain: cluster.local
+      protectKernelDefaults: true
+      rotateCertificates: true
+      clusterDNS:
+      - 169.254.25.10
+      kubeReserved:
+        cpu: "100m"
+        memory: "256Mi"
+        ephemeral-storage: "500Mi"
+        pid: "1000"
+      systemReserved:
+        cpu: "500m"
+        memory: "512Mi"
+        ephemeral-storage: "500Mi"
+        pid: "1000"
+      resolvConf: "/etc/kubernetes/resolv.conf"
+      eventRecordQPS: 50
+      shutdownGracePeriod: 60s
+      shutdownGracePeriodCriticalPods: 20s
+      maxParallelImagePulls: 1
+
+  - path: /etc/kubernetes/kubelet.env
+    content: |
+      KUBE_LOG_LEVEL="--v=2"
+      KUBELET_ADDRESS=""
+      KUBELET_ARGS="--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf \
+      --config=/etc/kubernetes/kubelet-config.yaml \
+      --kubeconfig=/etc/kubernetes/kubelet.conf \
+      --runtime-cgroups=/system.slice/containerd.service \
+      --node-labels=hcloud/node-group={{ ca_node_group_name }},{{ ca_node_label_key }}=true \
+      "
+      KUBELET_CLOUDPROVIDER="--cloud-provider=external"
+      PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+  - path: /etc/systemd/system/containerd.service
+    content: |
+      # Copyright The containerd Authors.
+      [Unit]
+      Description=containerd container runtime
+      Documentation=https://containerd.io
+      After=network.target local-fs.target dbus.service
+      [Service]
+      ExecStartPre=-/sbin/modprobe overlay
+      ExecStart=/usr/local/bin/containerd
+      Type=notify
+      Delegate=yes
+      KillMode=process
+      Restart=always
+      RestartSec=5
+      LimitNPROC=infinity
+      LimitCORE=infinity
+      LimitNOFILE=1048576
+      LimitMEMLOCK=infinity
+      TasksMax=infinity
+      OOMScoreAdjust=-999
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/systemd/system/kubelet.service
+    content: |
+      [Unit]
+      Description=Kubernetes Kubelet Server
+      Documentation=https://github.com/GoogleCloudPlatform/kubernetes
+      After=containerd.service
+      Wants=containerd.service
+      [Service]
+      EnvironmentFile=-/etc/kubernetes/kubelet.env
+      ExecStartPre=/bin/sh -c 'PRIVATE_IP=$(ip -4 addr show | awk "/inet / && \$2 ~ /^10\\.0\\.2\\./ {print \$2}" | cut -d/ -f1 | head -1); [ -n "$PRIVATE_IP" ] || PRIVATE_IP=$(hostname -I | awk "{print \$1}"); sed -i "s|KUBELET_ADDRESS=.*|KUBELET_ADDRESS=--node-ip=$PRIVATE_IP|" /etc/kubernetes/kubelet.env'
+      ExecStart=/usr/local/bin/kubelet \
+                $KUBE_LOGTOSTDERR \
+                $KUBE_LOG_LEVEL \
+                $KUBELET_API_SERVER \
+                $KUBELET_ADDRESS \
+                $KUBELET_PORT \
+                $KUBELET_HOSTNAME \
+                $KUBELET_ARGS \
+                $DOCKER_SOCKET \
+                $KUBELET_NETWORK_PLUGIN \
+                $KUBELET_VOLUME_PLUGIN \
+                $KUBELET_CLOUDPROVIDER
+      Restart=always
+      RestartSec=10s
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/nginx/nginx.conf
+    content: |
+      error_log stderr notice;
+
+      worker_processes 2;
+      worker_rlimit_nofile 130048;
+      worker_shutdown_timeout 10s;
+
+      events {
+        multi_accept on;
+        use epoll;
+        worker_connections 16384;
+      }
+
+      stream {
+        upstream kube_apiserver {
+          least_conn;
+{% for addr in ca_apiserver_addrs | default([]) %}
+          server {{ addr }};
+{% endfor %}
+          server {{ ca_apiserver_addr }};
+          }
+
+        server {
+          listen        127.0.0.1:6443;
+          proxy_pass    kube_apiserver;
+          proxy_timeout 10m;
+          proxy_connect_timeout 1s;
+        }
+      }
+
+      http {
+        aio threads;
+        aio_write on;
+        tcp_nopush on;
+        tcp_nodelay on;
+
+        keepalive_timeout 5m;
+        keepalive_requests 100;
+        reset_timedout_connection on;
+        server_tokens off;
+        autoindex off;
+
+        }
+
+  - path: /etc/kubernetes/manifests/nginx-proxy.yml
+    content: |
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: nginx-proxy
+        namespace: kube-system
+        labels:
+          addonmanager.kubernetes.io/mode: Reconcile
+          k8s-app: kube-nginx
+        annotations:
+          nginx-cfg-checksum: "2e6ec51d602aaea16e1bdf6f3384e5f9deb8a626"
+      spec:
+        hostNetwork: true
+        dnsPolicy: ClusterFirstWithHostNet
+        nodeSelector:
+          kubernetes.io/os: linux
+        priorityClassName: system-node-critical
+        containers:
+        - name: nginx-proxy
+          image: docker.io/library/nginx:{{ nginx_proxy_image_tag | default('1.30.7-alpine') }}@{{ nginx_proxy_image_digest | default('sha256:b24de00298eb7fb23839442d46c780991be7bc7ddb081b6c0876ac777012e352') }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32M
+          volumeMounts:
+          - mountPath: /etc/nginx
+            name: etc-nginx
+            readOnly: true
+        volumes:
+        - name: etc-nginx
+          hostPath:
+            path: /etc/nginx
+
+  - path: /usr/local/bin/join-node.sh
+    content: |
+      #!/bin/bash
+      set -x
+      for i in $(seq 1 10); do
+        kubeadm join {{ ca_apiserver_addr }} --token {{ ca_bootstrap_token }} --discovery-token-ca-cert-hash {{ ca_ca_cert_hash }} --node-name "$(hostname)" --ignore-preflight-errors=DirAvailable--etc-kubernetes-manifests --ignore-preflight-errors=FileAvailable--etc-kubernetes-kubelet.conf --ignore-preflight-errors=FileAvailable--etc-kubernetes-pki-ca.crt --ignore-preflight-errors=Port-10250 --ignore-preflight-errors=Swap 2>&1
+        rc=$?
+        if [ $rc -eq 0 ]; then
+          echo "kubeadm join SUCCEEDED"
+          exit 0
+        fi
+        echo "kubeadm join attempt $i failed (rc=$rc), retrying in 15s..."
+        sleep 15
+      done
+      echo "kubeadm join FAILED after 10 attempts"
+      exit 1
+
+runcmd:
+  - set -x
+  - modprobe overlay || true
+  - modprobe br_netfilter || true
+  - sysctl --system
+  # SSH key injected via ssh_authorized_keys (top-level) — no root shell needed
+  # Download binaries
+  - curl -fsSL --max-time 120 "https://github.com/containerd/containerd/releases/download/v2.2.3/containerd-static-2.2.3-linux-amd64.tar.gz" -o /tmp/containerd.tar.gz
+  - tar -xzf /tmp/containerd.tar.gz -C /usr/local --strip-components=1
+  - ls -la /usr/local/containerd /usr/local/containerd-shim-runc-v2 2>/dev/null || true
+  # containerd 2.2.3 tarball has bin/ prefix: move if needed
+  - if [ -f /usr/local/containerd ] && [ ! -f /usr/local/bin/containerd ]; then mv /usr/local/containerd* /usr/local/bin/ 2>/dev/null || true; fi
+  - ls -la /usr/local/bin/containerd 2>/dev/null || echo "CONTAINERD MISSING"
+  - rm -f /tmp/containerd.tar.gz
+  - curl -fsSL --max-time 60 "https://github.com/opencontainers/runc/releases/download/v1.4.2/runc.amd64" -o /usr/local/bin/runc
+  - chmod +x /usr/local/bin/runc
+  - mkdir -p /opt/cni/bin
+  - curl -fsSL --max-time 120 "https://github.com/containernetworking/plugins/releases/download/v1.9.1/cni-plugins-linux-amd64-v1.9.1.tgz" -o /tmp/cni.tgz
+  - tar -xzf /tmp/cni.tgz -C /opt/cni/bin
+  - rm -f /tmp/cni.tgz
+  - curl -fsSL --max-time 60 "https://dl.k8s.io/release/v1.35.4/bin/linux/amd64/kubelet" -o /usr/local/bin/kubelet
+  - chmod +x /usr/local/bin/kubelet
+  - curl -fsSL --max-time 60 "https://dl.k8s.io/release/v1.35.4/bin/linux/amd64/kubeadm" -o /usr/local/bin/kubeadm
+  - chmod +x /usr/local/bin/kubeadm
+  - curl -fsSL --max-time 60 "https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.35.0/crictl-v1.35.0-linux-amd64.tar.gz" -o /tmp/crictl.tar.gz
+  - tar -xzf /tmp/crictl.tar.gz -C /usr/local/bin
+  - rm -f /tmp/crictl.tar.gz
+  - chmod +x /usr/local/bin/crictl
+  # Configure and start containerd
+  - mkdir -p /etc/cni/net.d /var/lib/containerd /run/containerd
+  - systemctl daemon-reload
+  - systemctl enable containerd
+  - systemctl start containerd
+  # Wait for containerd to be ready
+  - for i in $(seq 1 30); do crictl info >/dev/null 2>&1 && break; sleep 2; done
+  # Create bootstrap kubelet config
+  - mkdir -p /etc/kubernetes/manifests /var/lib/kubelet
+  - systemctl restart systemd-resolved || true
+  - chmod +x /usr/local/bin/join-node.sh
+  - /usr/local/bin/join-node.sh
+  - systemctl daemon-reload
+  - systemctl enable kubelet
+  - systemctl restart kubelet

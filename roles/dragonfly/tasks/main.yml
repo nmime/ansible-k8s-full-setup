@@ -5,7 +5,8 @@
   set_fact:
     df_ns: "{{ dragonfly_namespace }}"
     df_operator_ns: "dragonfly-operator-system"
-    df_operator_ver: "{{ dragonfly_operator_version }}"
+    df_operator_ver: "{{ dragonfly.operator_version | default(dragonfly_operator_version) }}"
+    df_operator_checksum: "{{ dragonfly.operator_manifest_sha256 | default(dragonfly_operator_manifest_sha256) }}"
     df_image_ver: "{{ dragonfly_image_version }}"
     df_replicas: "{{ dragonfly_replicas }}"
     df_password: "{{ dragonfly_password }}"
@@ -30,12 +31,49 @@
   delay: 10
   until: _r_create_dragonfly_ns is not failed
 
+- name: Require a matching checksum for a Dragonfly operator version override
+  ansible.builtin.assert:
+    that:
+      - dragonfly.operator_manifest_sha256 is defined
+      - (dragonfly.operator_manifest_sha256 | string) is match('^[a-f0-9]{64}$')
+    fail_msg: A Dragonfly operator version override requires its verified manifest SHA256.
+  when: df_operator_ver != dragonfly_operator_version
+
 - name: Download pinned Dragonfly Operator manifest
   ansible.builtin.get_url:
     url: "https://raw.githubusercontent.com/dragonflydb/dragonfly-operator/{{ df_operator_ver }}/manifests/dragonfly-operator.yaml"
     dest: "/tmp/dragonfly-operator-{{ df_operator_ver }}.yaml"
-    checksum: "sha256:{{ dragonfly_operator_manifest_sha256 }}"
+    checksum: "sha256:{{ df_operator_checksum }}"
     mode: '0600'
+
+- name: Render the retained Dragonfly operator ingress policy
+  ansible.builtin.set_fact:
+    df_retained_operator_policy: "{{ lookup('ansible.builtin.template', 'operator-network-policy.yaml.j2') | from_yaml }}"
+  when: (df_operator_ver | regex_replace('^v', '')) is version('1.7.0', '>=')
+
+- name: Read the existing Dragonfly operator ingress policy
+  kubernetes.core.k8s_info:
+    api_version: networking.k8s.io/v1
+    kind: NetworkPolicy
+    namespace: "{{ df_ns }}"
+    name: dragonfly
+  register: df_existing_operator_policy
+  when: (df_operator_ver | regex_replace('^v', '')) is version('1.7.0', '>=')
+
+- name: Reject unreviewed changes to the existing Dragonfly ingress policy
+  ansible.builtin.assert:
+    that:
+      - >-
+        (df_existing_operator_policy.resources | length == 0) or
+        (df_existing_operator_policy.resources[0].spec == df_retained_operator_policy.spec)
+    fail_msg: Existing Dragonfly operator ingress differs from the retained policy; review it before upgrading.
+  when: (df_operator_ver | regex_replace('^v', '')) is version('1.7.0', '>=')
+
+- name: Preserve Dragonfly operator ingress before installing releases without managed policies
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ df_retained_operator_policy }}"
+  when: (df_operator_ver | regex_replace('^v', '')) is version('1.7.0', '>=')
 
 - name: Install Dragonfly Operator via verified manifest
   kubernetes.core.k8s:
@@ -45,6 +83,24 @@
   retries: 3
   delay: 15
   until: _r_install_dragonfly_operator is not failed
+
+- name: Reconcile Dragonfly operator informer memory headroom
+  kubernetes.core.k8s:
+    state: patched
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: dragonfly-operator-controller-manager
+        namespace: "{{ df_operator_ns }}"
+      spec:
+        template:
+          spec:
+            containers:
+              - name: manager
+                resources:
+                  requests: {cpu: 10m, memory: 128Mi}
+                  limits: {cpu: 500m, memory: 512Mi}
 
 - name: Wait for Dragonfly Operator to be ready
   kubernetes.core.k8s_info:
@@ -72,6 +128,11 @@
   no_log: true
   ansible.builtin.set_fact:
     _dragonfly_desired_credentials_hash: '{{ df_password | hash("sha256") }}'
+    _dragonfly_existing_credentials_hash: >-
+      {{ (_dragonfly_existing_auth.resources[0].data.password | b64decode | hash('sha256'))
+         if _dragonfly_existing_auth.resources | length > 0 and
+            _dragonfly_existing_auth.resources[0].data.password is defined
+         else '' }}
     _dragonfly_applied_credentials_hash: >-
       {{
         _dragonfly_existing_auth.resources[0].metadata.annotations['platform.example.com/dragonfly-applied-credentials-hash']
@@ -80,6 +141,13 @@
              (_dragonfly_existing_auth.resources[0].metadata.annotations | default({}))
         else (df_password | hash('sha256') if _dragonfly_existing_auth.resources | length == 0 else '')
       }}
+
+- name: Resolve whether Dragonfly pods need a credential rollout
+  no_log: true
+  ansible.builtin.set_fact:
+    _dragonfly_credentials_rollout_required: >-
+      {{ _dragonfly_applied_credentials_hash != _dragonfly_desired_credentials_hash or
+         _dragonfly_existing_credentials_hash != _dragonfly_desired_credentials_hash }}
 
 - name: Create Dragonfly auth secret
   kubernetes.core.k8s:
@@ -189,6 +257,90 @@
   delay: 15
   until: _r_create_dragonfly_instance is not failed
 
+- name: Validate Dragonfly snapshot retention
+  ansible.builtin.assert:
+    that:
+      - dragonfly_snapshot_retention_days | int >= 1
+    fail_msg: Dragonfly snapshot retention must be at least one day
+
+- name: Install bounded Dragonfly snapshot retention
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: "dragonfly-snapshot-retention-{{ item }}"
+        namespace: "{{ df_ns }}"
+        labels:
+          app.kubernetes.io/name: dragonfly
+          app.kubernetes.io/component: snapshot-retention
+          app.kubernetes.io/part-of: dragonfly
+      spec:
+        schedule: "{{ (17 + (item | int * 10)) % 60 }} * * * *"
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 1
+        failedJobsHistoryLimit: 2
+        jobTemplate:
+          spec:
+            backoffLimit: 1
+            ttlSecondsAfterFinished: 600
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: dragonfly
+                  app.kubernetes.io/component: snapshot-retention
+                  app.kubernetes.io/part-of: dragonfly
+              spec:
+                automountServiceAccountToken: false
+                restartPolicy: Never
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 1000
+                  runAsGroup: 1000
+                  fsGroup: 1000
+                  fsGroupChangePolicy: OnRootMismatch
+                  seccompProfile:
+                    type: RuntimeDefault
+                affinity:
+                  podAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      - labelSelector:
+                          matchLabels:
+                            statefulset.kubernetes.io/pod-name: "dragonfly-{{ item }}"
+                        topologyKey: kubernetes.io/hostname
+                containers:
+                  - name: snapshot-retention
+                    image: docker.io/library/busybox:1.37.0
+                    imagePullPolicy: IfNotPresent
+                    command: [/bin/sh, -ec]
+                    args:
+                      - |
+                        find /dragonfly/snapshots -maxdepth 1 -type f \
+                          -name 'dump-*.dfs' \
+                          -mtime +{{ (dragonfly_snapshot_retention_days | int) - 1 }} \
+                          -print -delete
+                    resources:
+                      requests:
+                        cpu: 5m
+                        memory: 16Mi
+                      limits:
+                        cpu: 25m
+                        memory: 32Mi
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: [ALL]
+                    volumeMounts:
+                      - name: snapshots
+                        mountPath: /dragonfly/snapshots
+                volumes:
+                  - name: snapshots
+                    persistentVolumeClaim:
+                      claimName: "df-dragonfly-{{ item }}"
+  loop: "{{ range(0, df_replicas | int) | list }}"
+
 - name: Restart Dragonfly OnDelete pods one at a time after credential changes
   ansible.builtin.shell: |
     set -euo pipefail
@@ -221,7 +373,7 @@
   delay: 15
   until: _dragonfly_credentials_rollout.rc == 0
   no_log: true
-  when: _dragonfly_applied_credentials_hash != _dragonfly_desired_credentials_hash
+  when: _dragonfly_credentials_rollout_required | bool
 
 - name: Mark the Dragonfly credential revision as applied
   no_log: true
@@ -235,7 +387,7 @@
         namespace: '{{ df_ns }}'
         annotations:
           platform.example.com/dragonfly-applied-credentials-hash: '{{ _dragonfly_desired_credentials_hash }}'
-  when: _dragonfly_applied_credentials_hash != _dragonfly_desired_credentials_hash
+  when: _dragonfly_credentials_rollout_required | bool
 
 - name: Recreate Dragonfly controller after its desired storage update
   ansible.builtin.include_tasks: ../../../playbooks/tasks/reconcile_statefulset_storage.yml
@@ -403,6 +555,19 @@
       list | length) >= (df_replicas | int)
   retries: 60
   delay: 10
+
+- name: Verify every running Dragonfly pod uses the persisted credential
+  no_log: true
+  kubernetes.core.k8s_exec:
+    namespace: "{{ df_ns }}"
+    pod: "{{ item.metadata.name }}"
+    container: dragonfly
+    command: >-
+      sh -c 'test "$(printf %s "$DFLY_requirepass" | sha256sum | cut -d" " -f1)" =
+      "{{ _dragonfly_desired_credentials_hash }}" &&
+      REDISCLI_AUTH="$DFLY_requirepass" redis-cli --no-auth-warning
+      -h 127.0.0.1 -p 6379 PING | grep -qx PONG'
+  loop: "{{ df_pods.resources }}"
 
 - name: Verify Dragonfly replicas occupy distinct nodes
   ansible.builtin.assert:

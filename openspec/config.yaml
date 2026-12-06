@@ -1,0 +1,30 @@
+schema: infra-verifiable
+
+context: |
+  Repository: nmime/ansible-k8s-full-setup
+  GitLab mirror: platform/ansible-k8s-full-setup
+  Role: Public generic Kubernetes platform automation and OpenSpec baseline.
+  Stack: Ansible, Kubespray, Helm, Kustomize, Cilium Gateway API, Argo CD,
+  Vault, External Secrets Operator, Percona PostgreSQL/MongoDB, Dragonfly,
+  SeaweedFS, Velero, Headscale/Caddy private access.
+  Verification: bash scripts/validate-local.sh (yamllint, pre-commit,
+  ansible-lint, shellcheck, verify-version-matrix.py, ansible-syntax, pytest).
+
+rules:
+  proposal:
+    - Name affected Ansible roles, playbooks, defaults, scripts, and CI lanes.
+    - Respect the public repository boundary enforced by
+      tests/test_public_repository_boundary.py; parameterize site values.
+  discovery:
+    - Distinguish upstream public template state from downstream site overlays.
+  specs:
+    - Give every requirement a unique REQ-<CAPABILITY>-<NNN> identifier in its heading.
+    - State concrete invariants and failure modes with SHALL/MUST and four-hashtag scenarios.
+  design:
+    - Document alternatives, blast radius, parameterization, and rollback steps.
+  verification:
+    - Map every REQ-<CAPABILITY>-<NNN> requirement to executable checks and
+      # @requirements REQ-... markers in pytest modules.
+  tasks:
+    - Keep repository changes strictly separate from cross-repository or live
+      operator follow-ups.
