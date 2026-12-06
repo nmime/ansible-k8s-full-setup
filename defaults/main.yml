@@ -56,10 +56,15 @@ hetzner_image: ubuntu-24.04
 ssh_key_path: ~/.ssh/id_ed25519
 storage_class: hcloud-volumes
 local_storage_enabled: false
+local_storage_mixed_control_plane_workers: false
 local_storage_class: platform-local
 local_storage_path: /var/lib/platform-local-storage
 local_storage_min_free_gib_per_node: 40
 local_storage_cache_priority_class: platform-ci
+local_storage_worker_selector_label: platform.example.com/storage-pool-member
+local_storage_worker_selector_value: medium-optimized-local
+local_storage_pv_name_overrides: {}
+local_storage_retired_slots: []
 ansible_ssh_strict_host_key_checking: true
 # Controller-local state must be unique when several clusters are reconciled
 # concurrently. Override the port per cluster and run each controller with an
@@ -110,9 +115,15 @@ promtail_version: "3.0.0"
 promtail_linux_amd64_sha256: 3a5120422a2a8aa26659a188d63f1425707ed42a1af274acc0a7797d851acf48
 
 # Bastion service images
-headscale_version: "0.28.0"
-tailscale_version: "1.98.10"
-caddy_image_tag: "2.11.4-alpine"
+headscale_version: "0.29.8"
+# Every pinned Headscale version must have its multi-arch index digest here;
+# the network-security role refuses a tag-only image.
+headscale_image_digests:
+  "0.29.8": "sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0"
+# Exact package version for the bastion subnet router. Headscale 0.29.8 is
+# required before any node runs Tailscale 1.106+ (per-peer capability version).
+tailscale_version: "1.106.4"
+caddy_image_tag: "2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 headscale_admin_user: admin
 headscale_developer_user: dev
 headscale_subnet_router_tag: "tag:subnet-router"
@@ -125,6 +136,20 @@ headscale_admin_private_tcp_ports:
   - 6443
 headscale_admin_private_icmp_enabled: true
 headscale_developer_https_enabled: false
+# Internet VPN service is opt-in per site; private-service ACLs stay separate.
+headscale_exit_node_enabled: false
+headscale_exit_node_users: "{{ [headscale_admin_user, headscale_developer_user] }}"
+# Only these sources may call the Headscale REST API (/api/*) through the
+# public edge. Loopback stays allowed for on-host diagnostics; site operators
+# can allow their management host CIDR. HAProxy forwards client IPs with PROXY v2.
+headscale_api_allowed_cidrs:
+  - 127.0.0.1/32
+  - "::1/128"
+# Docker bridge ranges from which Caddy accepts a PROXY header. Caddy is only
+# published on host loopback, so every connection arrives via the bridge.
+headscale_caddy_proxy_protocol_sources:
+  - 172.16.0.0/12
+  - 192.168.0.0/16
 
 # Network
 private_network_cidr: 10.0.0.0/16
@@ -194,6 +219,12 @@ pg_operator_version: "3.0.0"
 postgresql_replicas: "{{ 2 if resource_tier in ['medium', 'production'] else 1 }}"
 postgresql_storage: "{{ '20Gi' if resource_tier == 'minimal' else '30Gi' if resource_tier == 'small' else '50Gi' if resource_tier == 'medium' else '100Gi' }}"
 postgresql_version: 18
+postgresql_max_connections: 100
+postgresql_proxy_default_pool_size: 5
+postgresql_proxy_max_database_connections: 10
+postgresql_proxy_server_idle_timeout_seconds: 60
+pgbouncer_native_metrics_enabled: false
+pgbouncer_metrics_image: 'prometheuscommunity/pgbouncer-exporter:v0.12.1@sha256:30f31b6c2efdad3647f8182cc7c1a3a19e42bae5d17387694989f969371c230d'
 mongodb_storage: "{{ '20Gi' if resource_tier == 'minimal' else '30Gi' if resource_tier == 'small' else '50Gi' if resource_tier == 'medium' else '100Gi' }}"
 mongodb_priority_class_name: platform-platform-critical
 
@@ -609,3 +640,32 @@ deploy_postal: false
 deploy_glitchtip: false
 deploy_umami: false
 edge_cdn_confirm: false
+
+# Fixed API-proxy image shared with autoscaled static worker bootstrap.
+nginx_proxy_image_tag: 1.30.7-alpine
+nginx_proxy_image_digest: sha256:b24de00298eb7fb23839442d46c780991be7bc7ddb081b6c0876ac777012e352
+
+# Private-access host backups (encrypted off-host to an external S3 bucket).
+# Object key layout:
+#   <prefix>/<service>/<host>/<YYYY>/<MM>/<DD>/<service>-<UTC stamp>.tar.gz.age
+private_access_backup_enabled: true
+private_access_backup_object_prefix: private-access
+private_access_backup_on_calendar: "*-*-* 02:40:00 UTC"
+private_access_backup_randomized_delay: 20min
+private_access_backup_local_keep: 3
+private_access_backup_retention_days: 35
+private_access_backup_silence_minutes: 1560
+private_access_backup_s3_endpoint: >-
+  {{ lookup('env', 'PRIVATE_ACCESS_BACKUP_S3_ENDPOINT')
+     | default(lookup('env', 'BACKUP_DR_ENDPOINT'), true) }}
+private_access_backup_s3_bucket: >-
+  {{ lookup('env', 'PRIVATE_ACCESS_BACKUP_S3_BUCKET')
+     | default(lookup('env', 'BACKUP_DR_BUCKET'), true) }}
+private_access_backup_s3_region: >-
+  {{ lookup('env', 'PRIVATE_ACCESS_BACKUP_S3_REGION')
+     | default(lookup('env', 'BACKUP_DR_REGION'), true) | default('us-east-1', true) }}
+# Public age recipient (age1...) of the operator-held recovery identity.
+private_access_backup_age_recipient: "{{ lookup('env', 'PRIVATE_ACCESS_BACKUP_AGE_RECIPIENT') }}"
+# Hostnames that would place the backup inside the protected platform.
+private_access_backup_forbidden_hosts: []
+private_access_backup_heartbeat_prefix: "{{ lookup('env', 'PRIVATE_ACCESS_BACKUP_HEARTBEAT_PREFIX') | default('', true) }}"

@@ -24,6 +24,10 @@ derp:
   paths: []
   auto_update_enabled: true
   update_frequency: 24h
+{% if headscale_node_expiry | default('') %}
+node:
+  expiry: {{ headscale_node_expiry | to_json }}
+{% endif %}
 database:
   type: sqlite
   sqlite:
@@ -38,6 +42,8 @@ dns:
   override_local_dns: false
   nameservers:
     global: []
+    # ExtraRecords are scoped individually by current Tailscale clients.
+    # Do not forward the private zone back to the local resolver itself.
     split: {}
   search_domains: []
   extra_records_path: /var/lib/headscale/extra-records.json

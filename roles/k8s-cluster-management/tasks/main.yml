@@ -2170,7 +2170,9 @@
       -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
       root@{{ bastion_public_ip }} 'bash -s' <<'REMOTECMD'
     set -euo pipefail
-    cat > /etc/haproxy/haproxy.cfg <<'HAPROXY'
+    config="$(mktemp /etc/haproxy/haproxy.cfg.candidate.XXXXXX)"
+    trap 'rm -f "$config"' EXIT
+    cat >"$config" <<'HAPROXY'
     # managed-by-ansible-k8s-minimal-edge
     global
       log /dev/log local0
@@ -2207,7 +2209,8 @@
 
     backend headscale-https
       mode tcp
-      server caddy 127.0.0.1:8443 check
+      # Caddy restricts the Headscale API by the client address in PROXY v2.
+      server caddy 127.0.0.1:8443 check send-proxy-v2
 
     backend kubernetes-http
       mode http
@@ -2217,11 +2220,19 @@
       mode tcp
       server gateway {{ first_master_ip }}:{{ gateway_https_node_port }} check
     HAPROXY
-    haproxy -c -f /etc/haproxy/haproxy.cfg
-    systemctl enable haproxy
-    systemctl reload-or-restart haproxy
+    haproxy -c -q -f "$config"
+    systemctl enable haproxy >/dev/null
+    if ! cmp -s "$config" /etc/haproxy/haproxy.cfg; then
+      install -m 0644 "$config" /etc/haproxy/haproxy.cfg
+      systemctl reload-or-restart haproxy
+      echo changed
+    elif ! systemctl is-active --quiet haproxy; then
+      systemctl start haproxy
+      echo changed
+    fi
     REMOTECMD
   register: minimal_edge_convergence
+  changed_when: "'changed' in minimal_edge_convergence.stdout"
   retries: 3
   delay: 10
   until: minimal_edge_convergence.rc == 0

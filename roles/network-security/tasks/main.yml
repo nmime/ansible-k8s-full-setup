@@ -1,8 +1,9 @@
 - name: Set network security variables
   set_fact:
     project: '{{ project_name | default(''k8s'') }}'
+    hcloud_network_name: "{{ network.name | default((project_name | default('k8s')) ~ '-network') }}"
     vpn_domain: '{{ network.vpn.domain | default("vpn." + domain, true) }}'
-    headscale_version: '{{ headscale_version | default("0.28.0") }}'
+    headscale_version: '{{ headscale_version }}'
     tailscale_version: '{{ tailscale_version }}'
     headscale_dns_base_domain: >-
       {{ network.vpn.dns_base_domain |
@@ -18,15 +19,34 @@
     headscale_preauth_key_expiration: >-
       {{ network.vpn.preauth_key_expiration |
          default(headscale_preauth_key_expiration, true) }}
+    headscale_node_expiry: "{{ network.vpn.node_expiry | default('') }}"
     headscale_admin_private_tcp_ports: >-
       {{ network.vpn.admin_private_tcp_ports |
          default(headscale_admin_private_tcp_ports, true) }}
     headscale_admin_private_icmp_enabled: >-
       {{ network.vpn.admin_private_icmp_enabled |
          default(headscale_admin_private_icmp_enabled, true) | bool }}
+    headscale_admin_router_web_enabled: >-
+      {{ network.vpn.admin_router_web_enabled | default(lb_enabled | default(false)) | bool }}
     headscale_developer_https_enabled: >-
       {{ network.vpn.developer_https_enabled |
-         default(headscale_developer_https_enabled, true) | bool }}
+         default(headscale_developer_https_enabled) | bool }}
+    headscale_exit_node_enabled: >-
+      {{ network.vpn.exit_node_enabled |
+         default(headscale_exit_node_enabled) | bool }}
+    headscale_exit_node_users: >-
+      {{ network.vpn.exit_node_users | default(headscale_exit_node_users) }}
+    headscale_api_allowed_cidrs: >-
+      {{ network.vpn.api_allowed_cidrs | default(headscale_api_allowed_cidrs, true) }}
+    headscale_caddy_proxy_protocol_sources: >-
+      {{ network.vpn.proxy_protocol_sources |
+         default(headscale_caddy_proxy_protocol_sources, true) }}
+    # Only VPN-specific records must point at the bastion router; the cluster
+    # zone fallback describes in-cluster addresses instead.
+    headscale_vpn_router_record_addresses: >-
+      {{ ((network.vpn | default({})).internal_dns | default({})).zones | default([])
+         | map(attribute='records') | flatten | map(attribute='address')
+         | reject('search', ':') | unique | list }}
     bastion_host: '{{ bastion_public_ip | default(bastion_ip | default('''')) }}'
     network_control_plane_ips: '{{ master_ips | default({}) | dict2items | map(attribute=''value'') | list }}'
     network_worker_ips: '{{ worker_ips | default({}) | dict2items | map(attribute=''value'') | list }}'
@@ -35,6 +55,27 @@
          + (worker_ips | default({}) | dict2items | map(attribute='value') | list) }}
     controller_known_hosts_file: >-
       {{ lookup('env', 'HOME') }}/.ssh/known_hosts-{{ project_name | default('k8s') }}
+- name: Require a pinned digest for the Headscale release image
+  ansible.builtin.assert:
+    that:
+      - (headscale_image_digests | default({})).get(headscale_version, '') is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      headscale_image_digests has no sha256 index digest for headscale {{ headscale_version }};
+      refusing to deploy a mutable tag-only image.
+    quiet: true
+- name: Resolve the Headscale release image
+  ansible.builtin.set_fact:
+    headscale_image_ref: "headscale/headscale:{{ headscale_version }}@{{ headscale_image_digests[headscale_version] }}"
+- name: Require named users for the optional Internet VPN service
+  ansible.builtin.assert:
+    that:
+      - headscale_exit_node_users is sequence
+      - headscale_exit_node_users is not string
+      - headscale_exit_node_users | length > 0
+      - headscale_exit_node_users | unique | list | length == headscale_exit_node_users | length
+      - headscale_exit_node_users | select('match', '^[a-z0-9][a-z0-9._-]*$') | list | length == headscale_exit_node_users | length
+    fail_msg: network.vpn.exit_node_users must contain unique Headscale usernames.
+  when: headscale_exit_node_enabled | bool
 - name: Create controller SSH directory
   ansible.builtin.file:
     path: '{{ controller_known_hosts_file | dirname }}'
@@ -190,7 +231,7 @@
       - hcloud
       - network
       - describe
-      - "{{ project }}-network"
+      - "{{ hcloud_network_name }}"
       - --output
       - json
   delegate_to: localhost
@@ -221,7 +262,7 @@
       - hcloud
       - network
       - add-route
-      - "{{ project }}-network"
+      - "{{ hcloud_network_name }}"
       - --destination
       - 0.0.0.0/0
       - --gateway
@@ -279,6 +320,37 @@
   retries: 5
   delay: 30
   until: dns_result.rc == 0
+- name: Enforce the selected unused SCTP kernel policy
+  ansible.builtin.include_tasks: unused-sctp.yml
+  when: network_disable_unused_sctp | default(false) | bool
+
+- name: Keep virtual Cilium interfaces out of physical cloud hotplug handling
+  ansible.builtin.shell: |
+    ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 \
+      -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
+      -o ProxyCommand='ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o UserKnownHostsFile={{ controller_known_hosts_file }} -W %h:%p root@{{ bastion_host }}' \
+      root@{{ item }} 'python3 -' <<'PYREMOTE'
+    from pathlib import Path
+    import subprocess
+    path = Path('/etc/udev/rules.d/90-cloud-init-hook-hotplug.rules')
+    guard = 'SUBSYSTEM=="net", TEST!="device", GOTO="cloudinit_end"'
+    if path.is_file():
+        content = path.read_text()
+        if guard not in content:
+            lines = content.splitlines(keepends=True)
+            index = next((i for i, line in enumerate(lines) if line.startswith('ACTION!=') and 'cloudinit_end' in line), None)
+            if index is None:
+                raise SystemExit('Unrecognized cloud-init hotplug rule; refusing to replace physical NIC policy')
+            lines.insert(index + 1, guard + '\n')
+            path.write_text(''.join(lines))
+            subprocess.run(['udevadm', 'control', '--reload-rules'], check=True)
+            print('hotplug_guard_changed')
+    PYREMOTE
+  loop: "{{ network_node_ips | unique | list }}"
+  when: item | length > 0
+  register: network_hotplug_guard
+  changed_when: "'hotplug_guard_changed' in network_hotplug_guard.stdout"
+
 - name: Add default route on private-only nodes
   ansible.builtin.shell: |
     ssh -o StrictHostKeyChecking=accept-new \
@@ -345,16 +417,78 @@
       filename: config.yaml
     - template: headscale-policy.hujson.j2
       filename: policy.hujson
+    - template: headscale-policy-tests.json.j2
+      filename: policy-tests.json
     - template: headscale-extra-records.json.j2
       filename: extra-records.json
-    - template: headscale-docker-compose.yml.j2
-      filename: docker-compose.yml
+    # Compose hashes the staged config.yaml and Caddyfile, so render it last.
     - template: headscale-Caddyfile.j2
       filename: Caddyfile
+    - template: headscale-docker-compose.yml.j2
+      filename: docker-compose.yml
   loop_control:
     label: '{{ item.filename }}'
   delegate_to: localhost
   become: false
+
+- name: Check the candidate Headscale policy before replacing managed files
+  # Runs the router-trust guard and the access tests against live identities.
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tar -C {{ _headscale_stage.path | quote }} -cf - policy.hujson policy-tests.json \
+        -C {{ (role_path + '/files') | quote }} headscale-policy-guard.jq headscale-policy-check.sh |
+      ssh -o StrictHostKeyChecking=accept-new \
+        -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
+        root@{{ bastion_host }} '
+          set -eu
+          check_dir="$(mktemp -d /tmp/headscale-policy-check.XXXXXX)"
+          trap "rm -rf -- \"$check_dir\"" EXIT
+          tar -xf - -C "$check_dir"
+          if [ -z "$(docker ps -q --filter "name=^/headscale$")" ]; then
+            echo "Headscale is not running yet; the policy is checked after it starts."
+            exit 0
+          fi
+          bash "$check_dir/headscale-policy-check.sh" \
+            "$check_dir/policy.hujson" "$check_dir/policy-tests.json" \
+            "$check_dir/headscale-policy-guard.jq" \
+            "{{ headscale_subnet_router_tag }}" "{{ private_network_cidr }}" \
+            {{ headscale_exit_node_enabled | bool | lower }}
+        '
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Validate Headscale configuration and Compose before replacing managed files
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tar -C {{ _headscale_stage.path | quote }} -cf - config.yaml policy.hujson extra-records.json docker-compose.yml Caddyfile |
+      ssh -o StrictHostKeyChecking=accept-new \
+        -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
+        root@{{ bastion_host }} '
+          set -eu
+          validation_state="$(mktemp -d /tmp/headscale-configtest.XXXXXX)"
+          trap "rm -rf -- \"$validation_state\"" EXIT
+          mkdir "$validation_state/config" "$validation_state/data"
+          tar -xf - -C "$validation_state/config"
+          jq -e "type == \"array\"" "$validation_state/config/extra-records.json" >/dev/null
+          install -m 0644 "$validation_state/config/extra-records.json" "$validation_state/data/extra-records.json"
+          docker run --rm --network none --read-only \
+            -v "$validation_state/config:/etc/headscale:ro" \
+            -v "$validation_state/data:/var/lib/headscale" \
+            {{ headscale_image_ref | quote }} configtest
+          docker compose -f "$validation_state/config/docker-compose.yml" config -q
+          caddy_image="$(
+            docker compose -f "$validation_state/config/docker-compose.yml" config --format json |
+              jq -er ".services.caddy.image"
+          )"
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp --tmpfs /config --tmpfs /data \
+            -v "$validation_state/config/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            --entrypoint caddy "$caddy_image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
+        '
+  args:
+    executable: /bin/bash
+  changed_when: false
 
 - name: Reconcile Headscale managed files atomically
   ansible.builtin.shell: |
@@ -381,6 +515,9 @@
     - filename: policy.hujson
       destination: /etc/headscale/policy.hujson
       mode: '0640'
+    - filename: policy-tests.json
+      destination: /etc/headscale/policy-tests.json
+      mode: '0640'
     - filename: extra-records.json
       destination: /var/lib/headscale/extra-records.json
       mode: '0640'
@@ -402,25 +539,6 @@
   delegate_to: localhost
   become: false
   when: _headscale_stage.path is defined
-
-- name: Validate Headscale configuration and Compose before rollout
-  ansible.builtin.shell: |
-    ssh -o StrictHostKeyChecking=accept-new \
-      -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
-      root@{{ bastion_host }} 'bash -s' <<'REMOTECMD'
-    set -euo pipefail
-    jq -e 'type == "array"' /var/lib/headscale/extra-records.json >/dev/null
-    validation_state="$(mktemp -d /tmp/headscale-configtest.XXXXXX)"
-    trap 'rm -rf "$validation_state"' EXIT
-    install -m 0644 /var/lib/headscale/extra-records.json \
-      "$validation_state/extra-records.json"
-    docker run --rm --read-only \
-      -v /etc/headscale:/etc/headscale:ro \
-      -v "$validation_state:/var/lib/headscale" \
-      headscale/headscale:{{ headscale_version }} configtest
-    docker compose -f /opt/headscale/docker-compose.yml config -q
-    REMOTECMD
-  changed_when: false
 
 - name: Start Headscale container
   ansible.builtin.shell: >-
@@ -465,12 +583,20 @@
   until: _r_install_haproxy_edge is not failed
 
 - name: Configure Headscale-only HAProxy baseline on bastion
+  # Caddy needs the PROXY v2 header to restrict /api/* by client address. An
+  # edge owned by k8s-cluster-management keeps its config; only its Caddy
+  # backend gains send-proxy-v2 until that role converges it. HAProxy reloads
+  # only when the validated candidate differs from the live file.
   ansible.builtin.shell: |
     ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} root@{{ bastion_host }} 'bash -s' <<'REMOTECMD'
     set -euo pipefail
-    if [ '{{ lb_enabled | default(false) | bool | ternary("true", "false") }}' = true ] \
-      || ! grep -q '^# managed-by-ansible-k8s-minimal-edge$' /etc/haproxy/haproxy.cfg 2>/dev/null; then
-      cat > /etc/haproxy/haproxy.cfg <<'HAPROXY'
+    live=/etc/haproxy/haproxy.cfg
+    candidate="$(mktemp /etc/haproxy/haproxy.cfg.candidate.XXXXXX)"
+    trap 'rm -f "$candidate"' EXIT
+    if grep -Eq '^# managed-by-ansible-k8s-(minimal|admin)-edge$' "$live" 2>/dev/null; then
+      sed -E 's|^([[:space:]]*server caddy 127\.0\.0\.1:8443 check)$|\1 send-proxy-v2|' "$live" >"$candidate"
+    else
+      cat >"$candidate" <<'HAPROXY'
     # managed-by-ansible-network-security
     global
       log /dev/log local0
@@ -496,14 +622,25 @@
       server caddy 127.0.0.1:8080 check
 
     backend headscale-https
-      server caddy 127.0.0.1:8443 check
+      server caddy 127.0.0.1:8443 check send-proxy-v2
     HAPROXY
     fi
-    haproxy -c -f /etc/haproxy/haproxy.cfg
-    systemctl enable haproxy
-    systemctl restart haproxy
+    grep -Eq '^[[:space:]]*server caddy 127\.0\.0\.1:8443 check send-proxy-v2$' "$candidate"
+    haproxy -c -q -f "$candidate"
+    systemctl enable haproxy >/dev/null
+    if [ ! -f "$live" ] || ! cmp -s "$candidate" "$live"; then
+      install -m 0644 "$candidate" "$live"
+      systemctl reload-or-restart haproxy
+      echo changed=true
+    elif ! systemctl is-active --quiet haproxy; then
+      systemctl start haproxy
+      echo changed=true
+    else
+      echo changed=false
+    fi
     REMOTECMD
   register: _r_configure_haproxy_baseline
+  changed_when: "'changed=true' in _r_configure_haproxy_baseline.stdout"
   retries: 3
   delay: 10
   until: _r_configure_haproxy_baseline is not failed
@@ -575,17 +712,25 @@
       root@{{ bastion_host }} 'bash -s' <<'REMOTECMD'
     set -euo pipefail
     export DEBIAN_FRONTEND=noninteractive
-    if ! command -v tailscale >/dev/null ||
-        [ "$(tailscale version | head -1)" != '{{ tailscale_version }}' ]; then
+    required_tailscale={{ tailscale_version | quote }}
+    # Use the Ubuntu release reported by the bastion host itself.
+    . /etc/os-release
+    codename="${VERSION_CODENAME:?bastion /etc/os-release has no VERSION_CODENAME}"
+    installed_tailscale="$(
+      dpkg-query -W -f='${db:Status-Status} ${Version}\n' tailscale 2>/dev/null |
+        awk '$1 == "installed" {print $2}' || true
+    )"
+    if [ -z "$installed_tailscale" ] ||
+        dpkg --compare-versions "$installed_tailscale" lt "$required_tailscale"; then
       curl --retry 5 --retry-all-errors -fsSL \
-        https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg \
+        "https://pkgs.tailscale.com/stable/ubuntu/$codename.noarmor.gpg" \
         -o /usr/share/keyrings/tailscale-archive-keyring.gpg
       curl --retry 5 --retry-all-errors -fsSL \
-        https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list \
+        "https://pkgs.tailscale.com/stable/ubuntu/$codename.tailscale-keyring.list" \
         -o /etc/apt/sources.list.d/tailscale.list
       apt-get -o DPkg::Lock::Timeout=300 update
-      apt-get -o DPkg::Lock::Timeout=300 install -y \
-        'tailscale={{ tailscale_version }}'
+      apt-get -o DPkg::Lock::Timeout=300 install -y --no-remove \
+        "tailscale=$required_tailscale"
       echo changed=true
     else
       echo changed=false
@@ -603,16 +748,43 @@
       root@{{ bastion_host }} 'bash -s' <<'REMOTECMD'
     set -euo pipefail
     hostname='{{ project }}-bastion'
+    old_hostname="$(hostnamectl --static)"
+    if [ "$old_hostname" != "$hostname" ]; then
+      python3 - "$old_hostname" "$hostname" <<'PYHOSTS'
+    import pathlib, re, sys
+    path = pathlib.Path('/etc/hosts')
+    current = path.read_text()
+    updated = re.sub(r'(?<![\w.-])' + re.escape(sys.argv[1]) + r'(?![\w.-])', sys.argv[2], current)
+    if updated != current:
+        path.write_text(updated)
+    PYHOSTS
+      hostnamectl set-hostname "$hostname"
+      echo changed=true
+    fi
+    # Keep original cloud-init metadata from restoring
+    # its pre-migration hostname on a later boot.
+    hostname_config="$(printf 'preserve_hostname: true\nhostname: %s\nfqdn: %s' "$hostname" "$hostname")"
+    if [ ! -f /etc/cloud/cloud.cfg.d/99-platform-hostname.cfg ] || [ "$(cat /etc/cloud/cloud.cfg.d/99-platform-hostname.cfg)" != "$hostname_config" ]; then
+      printf '%s\n' "$hostname_config" >/etc/cloud/cloud.cfg.d/99-platform-hostname.cfg
+      echo changed=true
+    fi
     backend_state="$(tailscale status --json 2>/dev/null |
       jq -r '.BackendState // "Unknown"')"
+    {% if headscale_exit_node_enabled | bool %}
+    forwarding_config=$'net.ipv4.ip_forward = 1\nnet.ipv6.conf.all.forwarding = 1'
+    forwarding_file=/etc/sysctl.d/99-headscale-exit-node.conf
+    if [ ! -f "$forwarding_file" ] || [ "$(cat "$forwarding_file")" != "$forwarding_config" ]; then
+      printf '%s\n' "$forwarding_config" >"$forwarding_file"
+      echo changed=true
+    fi
+    sysctl -q -p "$forwarding_file"
+    {% endif %}
     if [ "$backend_state" != Running ]; then
-      admin_id="$(docker exec headscale headscale users list -o json |
-        jq -er --arg user '{{ headscale_admin_user }}' \
-          '.[] | select(.name == $user) | .id')"
+      # A user-less tagged key is issued by the server itself; tagOwners is
+      # empty, so no client can claim the router tag any other way.
       key_file="$(mktemp /run/headscale-bastion-key.XXXXXX)"
       trap 'rm -f "$key_file"' EXIT
       docker exec headscale headscale preauthkeys create \
-        --user "$admin_id" \
         --tags '{{ headscale_subnet_router_tag }}' \
         --expiration '{{ headscale_preauth_key_expiration }}' \
         -o json |
@@ -620,9 +792,10 @@
       chmod 0600 "$key_file"
       tailscale up \
         --login-server 'https://{{ vpn_domain }}' \
-        --auth-key "$(cat "$key_file")" \
+        --auth-key="file:$key_file" \
         --hostname "$hostname" \
         --advertise-routes '{{ private_network_cidr }}' \
+        --advertise-exit-node={{ headscale_exit_node_enabled | bool | lower }} \
         --accept-dns=false \
         --accept-routes=false \
         --snat-subnet-routes=true \
@@ -632,6 +805,7 @@
       tailscale set \
         --hostname "$hostname" \
         --advertise-routes '{{ private_network_cidr }}' \
+        --advertise-exit-node={{ headscale_exit_node_enabled | bool | lower }} \
         --accept-dns=false \
         --accept-routes=false \
         --snat-subnet-routes=true \
@@ -639,6 +813,18 @@
         --auto-update=false \
         --update-check=false
       echo changed=false
+    fi
+    # Headscale given_name is independent of the client OS/HostName.
+    # Match the existing router by its stable VPN address; never re-enroll it.
+    router_ip="$(tailscale ip -4)"
+    router="$(docker exec headscale headscale nodes list -o json |
+      jq -ce --arg ip "$router_ip" \
+        '[.[] | select((.ip_addresses // []) | index($ip))] |
+         if length == 1 then .[0] else error("Expected one bastion router") end')"
+    if [ "$(jq -r '.given_name' <<<"$router")" != "$hostname" ]; then
+      docker exec headscale headscale nodes rename "$hostname" \
+        --identifier "$(jq -er '.id' <<<"$router")" >/dev/null
+      echo changed=true
     fi
     REMOTECMD
   register: _headscale_bastion_registration
@@ -650,26 +836,64 @@
       -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
       root@{{ bastion_host }} 'bash -s' <<'REMOTECMD'
     set -euo pipefail
-    hostname='{{ project }}-bastion'
-    [ "$(tailscale status --json | jq -r '.BackendState')" = Running ]
-    node_id="$(docker exec headscale headscale nodes list -o json |
-      jq -er --arg hostname "$hostname" \
-        '.[] |
-         select(.name == $hostname or
-                .given_name == $hostname or
-                .hostname == $hostname) |
-         .id')"
+    tailscale status --json |
+      jq -e 'if .BackendState == "Running" then true
+             else error("Bastion Tailscale backend is not running") end' >/dev/null
+    router_ip="$(tailscale ip -4)"
+    # Private service names in the VPN DNS zone resolve to the router itself.
+    jq -en --arg ip "$router_ip" \
+      --argjson records {{ headscale_vpn_router_record_addresses | to_json | quote }} '
+        ($records - [$ip]) as $stale |
+        if ($stale | length) == 0 then true
+        else error("VPN DNS records point at \($stale | join(", ")) but the bastion router is \($ip)") end' >/dev/null
     docker exec headscale headscale nodes list -o json |
-      jq -e --argjson id "$node_id" \
-        --arg tag '{{ headscale_subnet_router_tag }}' \
-        'any(.[]; .id == $id and
-          ((.online // .connected // false) == true) and
-          ((.tags // .valid_tags // []) | index($tag) != null))' >/dev/null
-    docker exec headscale headscale nodes list-routes \
-      --identifier "$node_id" -o json |
-      jq -e --arg route '{{ private_network_cidr }}' \
-        'tostring | contains($route)' >/dev/null
+      jq -e --arg ip "$router_ip" \
+        --arg hostname {{ (project + '-bastion') | quote }} \
+        --arg tag {{ headscale_subnet_router_tag | quote }} \
+        --arg subnet {{ private_network_cidr | quote }} \
+        --argjson exit_enabled {{ headscale_exit_node_enabled | bool | lower }} '
+          [.[] | select((.ip_addresses // []) | index($ip))] |
+          if length == 1 then .[0]
+          else error("Expected one Headscale node with the bastion address") end |
+          if .online == true and .given_name == $hostname and ((.tags // []) | index($tag)) != null
+          then . else error("Bastion must be online with the expected name and router tag") end |
+          ["0.0.0.0/0", "::/0"] as $exit_routes |
+          (if $exit_enabled then [$subnet] + $exit_routes else [$subnet] end) as $required |
+          (.approved_routes // []) as $approved |
+          (.available_routes // []) as $available |
+          (.subnet_routes // []) as $serving |
+          if ($required - $approved | length) > 0 then error("Required bastion routes are not approved")
+          elif ($required - $available | length) > 0 then error("Required bastion routes are not advertised")
+          elif ($required - $serving | length) > 0 then error("Required bastion routes are not serving")
+          elif ($exit_enabled | not) and any(($available + $serving)[]; IN($exit_routes[]))
+          then error("Bastion still offers an exit route while exit-node mode is disabled")
+          else true end' >/dev/null
     REMOTECMD
+  register: _headscale_bastion_routes
+  until: _headscale_bastion_routes is succeeded
+  retries: 5
+  delay: 3
+  changed_when: false
+
+- name: Run the Headscale router guard and access tests against the live policy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tar -C {{ (role_path + '/files') | quote }} -cf - headscale-policy-guard.jq headscale-policy-check.sh |
+      ssh -o StrictHostKeyChecking=accept-new \
+        -o UserKnownHostsFile={{ controller_known_hosts_file | quote }} \
+        root@{{ bastion_host }} '
+          set -eu
+          check_dir="$(mktemp -d /tmp/headscale-policy-check.XXXXXX)"
+          trap "rm -rf -- \"$check_dir\"" EXIT
+          tar -xf - -C "$check_dir"
+          bash "$check_dir/headscale-policy-check.sh" \
+            /etc/headscale/policy.hujson /etc/headscale/policy-tests.json \
+            "$check_dir/headscale-policy-guard.jq" \
+            "{{ headscale_subnet_router_tag }}" "{{ private_network_cidr }}" \
+            {{ headscale_exit_node_enabled | bool | lower }}
+        '
+  args:
+    executable: /bin/bash
   changed_when: false
 - name: Display network security summary
   debug:

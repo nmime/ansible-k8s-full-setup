@@ -1,0 +1,94 @@
+name: infra-verifiable
+version: 1
+description: Infrastructure verifiable workflow - proposal -> discovery -> specs -> design -> verification -> tasks
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: Initial proposal document outlining the infrastructure or GitOps change
+    template: proposal.md
+    instruction: >
+      Create the proposal document establishing WHY this change is needed.
+
+      Sections:
+      - Why: Problem statement, live operational trigger, and urgency.
+      - What Changes: Specific roles, playbooks, profiles, GitOps overlays, or CI workflows modified. Mark breaking changes with **BREAKING**.
+      - Goals and Non-Goals: Explicit outcomes and excluded scope.
+      - Capabilities: New capabilities (`specs/<name>/spec.md`) and modified capabilities matching `openspec/specs/`.
+      - Impact: Affected Ansible roles, Argo CD Applications, CI lanes, cluster namespaces, or upstream sync boundary.
+      - Risk, Rollout, and Rollback: Security, availability, rollout order, and rollback procedure.
+    requires: []
+  - id: discovery
+    generates: discovery.md
+    description: Operational rules, examples, counterexamples, failure modes, and unresolved questions
+    template: discovery.md
+    instruction: >
+      Capture shared operational understanding before editing infrastructure or GitOps definitions.
+      Identify owners, invariants, positive/negative examples, boundaries, failure modes,
+      live-cluster vs repository state, and unresolved questions.
+    requires:
+      - proposal
+  - id: specs
+    generates: specs/**/*.md
+    description: Detailed infrastructure and GitOps specifications for the change
+    template: spec.md
+    instruction: >
+      Define WHAT the infrastructure or GitOps system guarantees.
+      Use delta headers (`## ADDED Requirements`, `## MODIFIED Requirements`,
+      `## REMOVED Requirements`, `## RENAMED Requirements`).
+
+      Format rules:
+      - Heading: `### Requirement: [REQ-<CAPABILITY>-<NNN>] <name>`
+      - Normative behavior using SHALL / MUST.
+      - Include `**Evidence profile:**` selecting from `static-contract`, `kustomize-render`,
+        `ansible-syntax`, `version-matrix`, `security-scan`, `live-rehearsal`, or `operations`.
+      - Include `**Invariants:**` and `**Failure behavior:**`.
+      - Each scenario MUST use four hashtags `#### Scenario: <name>` with `- **WHEN**` and `- **THEN**`.
+      - MODIFIED requirements must copy the full block from `openspec/specs/<capability>/spec.md`.
+    requires:
+      - proposal
+      - discovery
+  - id: design
+    generates: design.md
+    description: Technical design document covering architecture, trade-offs, and migration
+    template: design.md
+    instruction: >
+      Explain HOW the infrastructure or CI/GitOps change works, alternatives considered,
+      security and blast-radius mitigations, rollout order, and rollback mechanics.
+    requires:
+      - proposal
+      - discovery
+      - specs
+  - id: verification
+    generates: verification.md
+    description: Requirement-to-evidence mapping across pytest, kustomize, lint, and live checks
+    template: verification.md
+    instruction: >
+      Map every `REQ-<CAPABILITY>-<NNN>` identifier to its risk class, evidence profile,
+      and concrete verification owners (pytest modules, `kubectl kustomize`, `ansible-lint`,
+      `scripts/verify-version-matrix.py`, Trivy/security scans, or read-only live checks).
+      Plan `# @requirements REQ-...` markers in pytest files that verify the spec.
+    requires:
+      - specs
+      - design
+  - id: tasks
+    generates: tasks.md
+    description: Implementation checklist separating repository changes from live operator steps
+    template: tasks.md
+    instruction: >
+      Create a numbered task checklist using `- [ ] X.Y` / `- [x] X.Y`.
+      Keep `## Repository changes` strictly separate from
+      `## Cross-repository and live operator follow-ups` so repository validation never
+      depends on mutating live infrastructure.
+    requires:
+      - specs
+      - design
+      - verification
+apply:
+  requires:
+    - tasks
+    - verification
+  tracks: tasks.md
+  instruction: |
+    Read the specification, design, verification plan, and tasks before editing.
+    Mark completed repository tasks as you verify them, keep live operator actions
+    separated until explicitly approved, and leave all referenced paths accurate.

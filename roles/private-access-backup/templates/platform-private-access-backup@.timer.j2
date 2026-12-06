@@ -1,0 +1,12 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (roles/private-access-backup)
+[Unit]
+Description=Daily encrypted off-host backup of the %i private-access state
+
+[Timer]
+OnCalendar={{ private_access_backup_on_calendar }}
+RandomizedDelaySec={{ private_access_backup_randomized_delay }}
+Persistent=true
+Unit=platform-private-access-backup@%i.service
+
+[Install]
+WantedBy=timers.target

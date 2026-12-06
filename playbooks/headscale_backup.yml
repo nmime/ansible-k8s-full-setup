@@ -1,0 +1,42 @@
+---
+# Scheduled, age-encrypted, off-host backup of the Headscale controller on the
+# bastion (SQLite database, noise/DERP keys, config, policy and Caddy edge).
+# Uses the same private-access-backup role and off-host encryption contract.
+#
+# Read-only first, then apply and prove one archive end to end:
+#   ansible-playbook -i inventory.yml playbooks/headscale_backup.yml --check --diff
+#   ansible-playbook -i inventory.yml playbooks/headscale_backup.yml --diff \
+#     -e private_access_backup_heartbeat_url=<headscale_backup heartbeat URL> \
+#     -e private_access_backup_run_now=true
+
+- name: Schedule the Headscale controller backup
+  hosts: headscale_bastion
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: Headscale backup | Require the converged controller
+      ansible.builtin.stat:
+        path: /var/lib/headscale/db.sqlite
+      register: headscale_backup_db
+
+    - name: Headscale backup | Stop before the controller exists
+      ansible.builtin.assert:
+        that:
+          - headscale_backup_db.stat.exists
+          - headscale_backup_db.stat.isreg
+        fail_msg: >-
+          /var/lib/headscale/db.sqlite is missing. Converge the network-security
+          role (playbooks/deploy_platform.yml --tags network) before scheduling
+          its backup.
+        quiet: true
+
+    - name: Headscale backup | Install the scheduled backup
+      ansible.builtin.include_role:
+        name: private-access-backup
+      vars:
+        private_access_backup_service: headscale
+      when: private_access_backup_enabled | bool

@@ -1,7 +1,9 @@
 services:
   headscale:
     container_name: headscale
-    image: headscale/headscale:{{ headscale_version }}
+    image: {{ headscale_image_ref }}
+    labels:
+      io.platform.headscale-config-sha256: "{{ lookup('ansible.builtin.file', _headscale_stage.path ~ '/config.yaml', rstrip=false) | hash('sha256') }}"
     restart: always
     command: serve
     ports:
@@ -30,6 +32,10 @@ services:
   caddy:
     container_name: caddy
     image: caddy:{{ caddy_image_tag }}
+    labels:
+      # The Caddyfile is a single-file bind mount that the role replaces with
+      # a new inode; recreate Caddy whenever its content changes.
+      io.platform.caddyfile-sha256: "{{ lookup('ansible.builtin.file', _headscale_stage.path ~ '/Caddyfile', rstrip=false) | hash('sha256') }}"
     restart: always
     ports:
       - "127.0.0.1:8443:443"

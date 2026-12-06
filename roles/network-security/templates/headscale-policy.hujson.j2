@@ -1,11 +1,24 @@
+{% set admin_router_web_ports = headscale_admin_private_tcp_ports | map('string') | select('in', ['80', '443']) | list -%}
+{% set admin_router_web_enabled = headscale_admin_router_web_enabled | default(lb_enabled | default(false)) | bool -%}
 {
+  "nodeAttrs": [
+    {
+      "target": ["*"],
+      "attr": ["scope-quad100-macos"]
+    }
+  ],
+{# No user may self-assign the router tag with --advertise-tags. Only a
+   tagged pre-auth key created on the Headscale server can carry it, and that
+   tag is what autoApprovers trusts for the subnet and exit routes. Keep the
+   rendered file plain JSON so the policy guard can parse it with jq. #}
   "tagOwners": {
-    "{{ headscale_subnet_router_tag }}": ["{{ headscale_admin_user }}@"]
+    "{{ headscale_subnet_router_tag }}": []
   },
   "autoApprovers": {
     "routes": {
       "{{ private_network_cidr }}": ["{{ headscale_subnet_router_tag }}"]
-    }
+    }{% if headscale_exit_node_enabled | default(false) | bool %},
+    "exitNode": ["{{ headscale_subnet_router_tag }}"]{% endif %}
   },
   "acls": [
     {
@@ -33,12 +46,23 @@
       "src": ["{{ headscale_admin_user }}@"],
       "proto": "icmp",
       "dst": ["{{ private_network_cidr }}:*"]
+    }{% endif %}{% if admin_router_web_enabled and (k8s_create_external_tls | default(true) | bool) and admin_router_web_ports %},
+    {
+      "action": "accept",
+      "src": ["{{ headscale_admin_user }}@"],
+      "proto": "tcp",
+      "dst": ["{{ headscale_subnet_router_tag }}:{{ admin_router_web_ports | join(',') }}"]
     }{% endif %}{% if headscale_developer_https_enabled | bool %},
     {
       "action": "accept",
       "src": ["{{ headscale_developer_user }}@"],
       "proto": "tcp",
       "dst": ["{{ services_subnet }}:443"]
+    }{% endif %}{% if headscale_exit_node_enabled | default(false) | bool %},
+    {
+      "action": "accept",
+      "src": [{% for user in headscale_exit_node_users %}{{ (user ~ '@') | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}],
+      "dst": ["autogroup:internet:*"]
     }{% endif %}
   ]
 }

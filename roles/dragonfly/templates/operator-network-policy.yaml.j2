@@ -1,0 +1,42 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dragonfly
+  namespace: {{ df_ns }}
+  labels:
+    app: dragonfly
+    app.kubernetes.io/component: dragonfly
+    app.kubernetes.io/instance: dragonfly
+    app.kubernetes.io/managed-by: dragonfly-operator
+    app.kubernetes.io/name: dragonfly
+    app.kubernetes.io/part-of: dragonfly
+    app.kubernetes.io/version: {{ df_image_ver }}
+spec:
+  ingress:
+  - from:
+    - podSelector: {}
+    ports:
+    - port: 6379
+      protocol: TCP
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ df_operator_ns }}
+      podSelector:
+        matchLabels:
+          control-plane: controller-manager
+    - podSelector:
+        matchLabels:
+          app: dragonfly
+          app.kubernetes.io/name: dragonfly
+          app.kubernetes.io/part-of: dragonfly
+    ports:
+    - port: 9999
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app: dragonfly
+      app.kubernetes.io/name: dragonfly
+      app.kubernetes.io/part-of: dragonfly
+  policyTypes:
+  - Ingress
