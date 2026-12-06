@@ -33,11 +33,14 @@ def test_cilium_chart_and_reconciliation_bound_operator_and_envoy() -> None:
     assert "cilium_extra_values:" in group_vars
     assert "operator:" in group_vars
     assert "envoy:" in group_vars
+    assert "hubble:" in group_vars
+    assert "relay:" in group_vars
     assert group_vars.count("resource_tier in ['minimal', 'small']") >= 8
 
     for name in (
         "Reconcile Cilium operator resource bounds after Kubespray",
         "Reconcile Cilium Envoy resource bounds after Kubespray",
+        "Reconcile Hubble Relay resource bounds after Kubespray",
     ):
         containers = workload_resources(task_named(tasks, name))
         assert len(containers) == 1
