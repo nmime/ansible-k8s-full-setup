@@ -35,6 +35,7 @@ def test_cilium_chart_and_reconciliation_bound_operator_and_envoy() -> None:
     assert "envoy:" in group_vars
     assert "hubble:" in group_vars
     assert "relay:" in group_vars
+    assert "ui:" in group_vars
     assert group_vars.count("resource_tier in ['minimal', 'small']") >= 8
 
     for name in (
@@ -45,6 +46,13 @@ def test_cilium_chart_and_reconciliation_bound_operator_and_envoy() -> None:
         containers = workload_resources(task_named(tasks, name))
         assert len(containers) == 1
         assert_complete_resources(containers[0]["resources"])
+
+    hubble_ui_containers = workload_resources(
+        task_named(tasks, "Reconcile Hubble UI resource bounds after Kubespray")
+    )
+    assert [c["name"] for c in hubble_ui_containers] == ["frontend", "backend"]
+    for container in hubble_ui_containers:
+        assert_complete_resources(container["resources"])
 
 
 def test_kubespray_group_vars_preserve_kubelet_oom_headroom() -> None:
