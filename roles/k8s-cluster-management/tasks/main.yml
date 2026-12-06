@@ -382,6 +382,23 @@
               limits:
                 cpu: 250m
                 memory: 128Mi
+          ui:
+            frontend:
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+            backend:
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
       # Nodes use the public registry endpoint. Kubernetes service DNS is only
       # available to pods, so a *.svc.cluster.local mirror breaks kubelet pulls.
       containerd_registries_mirrors:
@@ -882,6 +899,41 @@
   delay: 10
   until: _r_bound_hubble_relay is not failed
   when: cilium_hubble_relay_enabled | default(true) | bool
+
+- name: Reconcile Hubble UI resource bounds after Kubespray
+  kubernetes.core.k8s:
+    state: patched
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: hubble-ui
+        namespace: kube-system
+      spec:
+        template:
+          spec:
+            containers:
+              - name: frontend
+                resources:
+                  requests:
+                    cpu: 10m
+                    memory: 32Mi
+                  limits:
+                    cpu: 100m
+                    memory: 128Mi
+              - name: backend
+                resources:
+                  requests:
+                    cpu: 10m
+                    memory: 32Mi
+                  limits:
+                    cpu: 100m
+                    memory: 128Mi
+  register: _r_bound_hubble_ui
+  retries: 3
+  delay: 10
+  until: _r_bound_hubble_ui is not failed
+  when: cilium_hubble_ui_enabled | default(true) | bool
 
 - name: Enforce dedicated control-plane scheduling contract
   ansible.builtin.shell: |
