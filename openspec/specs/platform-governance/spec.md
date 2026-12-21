@@ -13,7 +13,7 @@ The public platform template SHALL parameterize all site-specific infrastructure
 **Evidence profile:** `static-contract`
 
 **Invariants:**
-- `tests/test_public_repository_boundary.py` remains unmodified and passes across all tracked files.
+- `tests/test_public_repository_boundary.py` keeps its guards, never stores deployment identifiers or their hashes, reads them from the private GitLab CI/CD variable `PUBLIC_BOUNDARY_DENYLIST_B64` (required when `GITLAB_CI` is set), and passes across all tracked files.
 - `roles/k8s-cluster-autoscaler/defaults/main.yml` keeps `ca_deployment_replicas: 0` and empty provider defaults (`ca_hcloud_network`, `ca_hcloud_firewall`, `ca_hcloud_ssh_key`, `ca_custom_registry_host`).
 - `roles/k8s-cluster-autoscaler/templates/cloud-init.yaml.j2` consumes runtime-derived `ca_ca_cert_pem` rather than an embedded cluster CA certificate.
 
